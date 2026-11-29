@@ -1,6 +1,8 @@
 // CanIsolatorC6.ino
-// Two-bus CAN isolator / gateway for the TechOverflow CANipulator
-// (ESP32-C6-WROOM-1U, two on-chip TWAI controllers, two CAN transceivers).
+// Two-bus CAN isolator / gateway for the ESP32-C6 (two on-chip TWAI
+// controllers, two CAN transceivers). One binary runs on both boards:
+//   - TechOverflow CANipulator (ESP32-C6-WROOM-1U)
+//   - DTM4 CAN Gateway 7, rev C (ESP32-C6-MINI-1U-H4)
 // Originally ported from the Teensy 4.x / FlexCAN_T4 version (deprecated;
 // see the git tag "teensy-final").
 // Toolchain: Arduino-ESP32 4.x (ESP-IDF 6.x) - uses the IDF "esp_twai" driver.
@@ -74,7 +76,7 @@
 // dropped, never the CAN traffic.
 //
 // ============================================================
-// WIRING (CANipulator)
+// WIRING (same CAN pins on both boards)
 // ============================================================
 //   Connector CAN0: TX GPIO17, RX GPIO16, RS GPIO0, shutdown GPIO3
 //   Connector CAN1: TX GPIO19, RX GPIO18, RS GPIO1, shutdown GPIO2
@@ -85,10 +87,16 @@
 //     on            : Bus A (chassis) = CAN1,  Bus B (ECU) = CAN0
 //   Only the physical connector changes. All routing, generated frames, and
 //   stats keep the same meaning: A is always the chassis side, B is the ECU.
-//   120 ohm termination is a solder jumper per channel (open from the
-//   factory). Bridge it only if the isolator is at a physical end of that
-//   bus. On the ECU side the isolator is normally one of only two nodes, so
-//   that side usually needs it.
+//   Gateway rev C: CAN0 = port 1, CAN1 = ports 2-6 (one bus, in parallel).
+//
+//   120 ohm termination, per connector:
+//     CANipulator   : a solder jumper per channel (open from the factory).
+//     Gateway rev C : a photorelay per channel, switched by the term settings:
+//                     GPIO20 = CAN0, GPIO21 = CAN1, HIGH = on. Open whenever
+//                     the pin isn't driven (no power, reset, flashing mode).
+//   Terminate only if the isolator is at a physical end of that bus. On the
+//   ECU side the isolator is normally one of only two nodes, so that side
+//   usually needs it.
 //
 //   Status LED (RGB, GPIO8), updated twice a second:
 //     green   = frames received on both buses
@@ -128,10 +136,12 @@
 #include "esp_timer.h"
 #include "GenEngine.h"   // generated-frame bit math (unit-tested on a PC)
 #include "esp_ota_ops.h"
+#include "esp_efuse.h"
+#include "driver/gpio.h"
 #include "nvs_flash.h"
 #include "mbedtls/base64.h"
 
-#define FW_VERSION_STR "2.8.0"
+#define FW_VERSION_STR "2.9.0"
 static const char    *FW_NAME       = "CanIsolatorC6";
 static const char    *FW_VERSION    = FW_VERSION_STR;
 // Marker the config tool looks for in a .bin before updating, so it can show
@@ -166,11 +176,14 @@ static const uint32_t WATCHDOG_TIMEOUT_MS = 1000;
 // Priority of the CAN task (Arduino's loop task is 1). See canTask().
 static const UBaseType_t CAN_TASK_PRIORITY = 5;
 
-// CANipulator pin map, indexed by connector (CAN0, CAN1).
+// Pin map of both boards, indexed by connector (CAN0, CAN1).
 static const gpio_num_t CH_TX[2]   = { GPIO_NUM_17, GPIO_NUM_19 };
 static const gpio_num_t CH_RX[2]   = { GPIO_NUM_16, GPIO_NUM_18 };
 static const uint8_t    CH_RS[2]   = { 0, 1 };   // HIGH = standby, LOW = normal
 static const uint8_t    CH_SHDN[2] = { 3, 2 };   // HIGH = shutdown, LOW = normal
+// Gateway rev C only (see hasTerm): HIGH = 120 ohm on. Not driven on other boards.
+static const gpio_num_t CH_TERM[2] = { GPIO_NUM_20, GPIO_NUM_21 };
+static const uint32_t   TERM_SETTLE_MS = 10;     // photorelay turn-on time, datasheet maximum
 static const uint8_t    PIN_LED    = 8;          // addressable RGB status LED
 static const uint8_t    PIN_BOOT   = 9;          // BOOT button, LOW = pressed
 static const uint32_t   FACTORY_RESET_HOLD_MS = 3000;
@@ -266,12 +279,17 @@ struct Config {
   RouteCfg     routes[MAX_ROUTES];
   GenCfg       gens[MAX_GEN];
   uint8_t  hwFilterA;        // 1 = hardware acceptance filter on Bus A (computed from the routes)
-  uint8_t  reserved[31];     // room for future settings without a layout change (keep 0)
+  uint8_t  term[2];          // [CAN0], [CAN1] connector: 1 = 120 ohm on (boards with hasTerm). Always 0 before 2.9.
+  uint8_t  reserved[29];     // room for future settings without a layout change (keep 0)
   uint8_t  numXf;            // custom transforms in use (routes use them as xf = XF_CUSTOM + index)
   uint8_t  xfPad[3];
   XfCfg    xforms[MAX_XF];
   uint32_t crc;              // CRC32 of everything above
 };
+// Saved settings depend on these offsets (layout 4 is unchanged since 2.5).
+static_assert(offsetof(Config, term) == offsetof(Config, hwFilterA) + 1, "settings layout changed");
+static_assert(offsetof(Config, numXf) == offsetof(Config, hwFilterA) + 32, "settings layout changed");
+static_assert(sizeof(Config) == 8744, "settings layout changed");
 
 // Where the running settings came from (reported to the tool).
 enum CfgSource : uint8_t { SRC_DEFAULTS, SRC_SAVED, SRC_SAVED_BAD };
@@ -354,6 +372,17 @@ static Config staging;    // being received from the tool
 static uint8_t  busChannel[2] = { 0, 1 };   // connector used by each bus (set at boot)
 static uint32_t hwBaud[2];                  // bit rates the controllers run at
 static uint8_t  hwSwap;
+
+// ---------------------------------------------------------------------------
+// SWITCHABLE TERMINATION (Gateway rev C)
+// ---------------------------------------------------------------------------
+// The boards are told apart by the chip package, which the chip itself
+// reports: the Gateway's MINI-1U-H4 module has an ESP32-C6FH4 (flash inside,
+// package 1), the CANipulator's WROOM-1U has a plain ESP32-C6 (package 0).
+// On anything but package 1 the termination pins are never touched.
+static bool    hasTerm;
+static uint8_t termOut[2];          // what the pins are commanded to (there is no readback)
+
 
 // ---------------------------------------------------------------------------
 // BYTE HELPERS FOR TRANSFORMS
@@ -1484,7 +1513,7 @@ static bool validId(uint32_t id, uint8_t ext) { return id <= (ext ? 0x1FFFFFFFu 
 // Every field the firmware relies on. err gets a short reason.
 static bool validateConfig(const Config &c, char *err, size_t errLen) {
   if (!validBaud(c.baud[0]) || !validBaud(c.baud[1])) { snprintf(err, errLen, "unsupported bit rate"); return false; }
-  if (c.swapChannels > 1 || c.defFwd[0] > 1 || c.defFwd[1] > 1 || c.hwFilterA > 1) { snprintf(err, errLen, "bad on/off value"); return false; }
+  if (c.swapChannels > 1 || c.defFwd[0] > 1 || c.defFwd[1] > 1 || c.hwFilterA > 1 || c.term[0] > 1 || c.term[1] > 1) { snprintf(err, errLen, "bad on/off value"); return false; }
   if (c.txMaxAgeMs < 5 || c.txMaxAgeMs > 1000) { snprintf(err, errLen, "TX max age must be 5-1000 ms"); return false; }
   if (c.buttonStaleMs < 10 || c.buttonStaleMs > 5000) { snprintf(err, errLen, "button timeout must be 10-5000 ms"); return false; }
   if (c.buttonsExt > 1 || !validId(c.buttonsId, c.buttonsExt)) { snprintf(err, errLen, "bad buttons ID"); return false; }
@@ -1636,6 +1665,27 @@ static void applyConfig() {
   memset(verLiveDiff, 0, sizeof(verLiveDiff)); memset(m1Seen, 0, sizeof(m1Seen));
 }
 
+static void termInit() {
+  hasTerm = esp_efuse_get_pkg_ver() == 1;
+  if (!hasTerm) return;
+  for (uint8_t ch = 0; ch < 2; ch++) {
+    gpio_set_level(CH_TERM[ch], 0);   // not digitalWrite(): it does nothing before pinMode()
+    pinMode(CH_TERM[ch], OUTPUT);
+    termOut[ch] = 0;
+  }
+}
+
+// Writes the pins that changed; never waits (the CAN task calls this).
+// Indexed by connector, so a swap doesn't move the termination.
+static void applyTerm() {
+  if (!hasTerm) return;
+  for (uint8_t ch = 0; ch < 2; ch++) {
+    if (termOut[ch] == cfg.term[ch]) continue;
+    termOut[ch] = cfg.term[ch];
+    gpio_set_level(CH_TERM[ch], termOut[ch]);
+  }
+}
+
 static bool needsRestart() {
   return cfg.baud[0] != hwBaud[0] || cfg.baud[1] != hwBaud[1] || cfg.swapChannels != hwSwap;
 }
@@ -1689,7 +1739,7 @@ static bool loadSaved(Config &out, bool &existed, bool legacy = false) {
     memcpy(&crcOld, (const uint8_t *)&out + n - 4, 4);
     if (out.magic == CFG_MAGIC && out.version == ver && out.size == n &&
         crcOld == esp_rom_crc32_le(0, (const uint8_t *)&out, n - 4)) {
-      if (ver == 2) { out.hwFilterA = DEFAULT_HW_FILTER_A; memset(out.reserved, 0, sizeof(out.reserved)); }
+      if (ver == 2) { out.hwFilterA = DEFAULT_HW_FILTER_A; memset(out.term, 0, sizeof(out.term)); memset(out.reserved, 0, sizeof(out.reserved)); }
       out.numXf = 0;
       normalizeConfig(out);
       ok = validateConfig(out, err, sizeof(err));
@@ -1830,6 +1880,7 @@ static void sendHello() {
         FW_TAG, run ? run->label : "?", nxt ? (unsigned long)nxt->size : 0UL, fwPendingVerify, last != nullptr,
         cfgPartOk ? CFG_PART : "nvs");
   }
+  lbf(",\"term\":%u,\"pkg\":%lu", hasTerm, (unsigned long)esp_efuse_get_pkg_ver());   // switchable termination; chip package
   lbf(",\"reset\":\"%s\",\"canOk\":[%u,%u],\"features\":[\"mon\",\"txp\",\"gen2\",\"ota\",\"xf\",\"rp\",\"ev\",\"load\",\"chg\",\"getsaved\",\"xf2\",\"ck\"],\"monFilters\":%u,\"txpSlots\":%u,\"rpRing\":%u}",
       resetReasonName(), canOk[0], canOk[1], MON_MAX_FILTERS, TXP_SLOTS, RP_RING);
   lbSend();
@@ -1838,9 +1889,9 @@ static void sendHello() {
 static void sendConfig(const Config &c, bool running) {
   lbStart();
   lbf("{\"t\":\"cfg\",\"baud\":[%lu,%lu],\"swap\":%u,\"def\":[%u,%u],\"txMaxAge\":%u,\"btnStale\":%u,"
-      "\"btnId\":%lu,\"btnExt\":%u,\"hwFilterA\":%u,",
+      "\"btnId\":%lu,\"btnExt\":%u,\"hwFilterA\":%u,\"term\":[%u,%u],",
       (unsigned long)c.baud[0], (unsigned long)c.baud[1], c.swapChannels, c.defFwd[0], c.defFwd[1],
-      c.txMaxAgeMs, c.buttonStaleMs, (unsigned long)c.buttonsId, c.buttonsExt, c.hwFilterA);
+      c.txMaxAgeMs, c.buttonStaleMs, (unsigned long)c.buttonsId, c.buttonsExt, c.hwFilterA, c.term[0], c.term[1]);
   lbf("\"btn\":[");
   for (uint8_t i = 0; i < c.numButtonMap; i++) {
     const ButtonMapCfg &m = c.buttonMap[i];
@@ -1884,9 +1935,9 @@ static void sendConfig(const Config &c, bool running) {
     lbf("]}");
   }
   if (!running) { lbf("],\"which\":\"saved\"}"); lbSend(); return; }
-  lbf("],\"which\":\"running\",\"src\":\"%s\",\"saved\":%u,\"dirty\":%u,\"restart\":%u,\"hw\":{\"baud\":[%lu,%lu],\"swap\":%u}}",
+  lbf("],\"which\":\"running\",\"src\":\"%s\",\"saved\":%u,\"dirty\":%u,\"restart\":%u,\"hw\":{\"baud\":[%lu,%lu],\"swap\":%u,\"term\":[%u,%u]}}",
       CFG_SOURCE_NAMES[cfgSource], haveSaved, isDirty(), needsRestart(),
-      (unsigned long)hwBaud[0], (unsigned long)hwBaud[1], hwSwap);
+      (unsigned long)hwBaud[0], (unsigned long)hwBaud[1], hwSwap, termOut[0], termOut[1]);
   lbSend();
 }
 
@@ -2209,6 +2260,8 @@ static void cmdSet(char *p) {
   else if (!strcmp(key, "btnId"))    staging.buttonsId     = v;
   else if (!strcmp(key, "btnExt"))   staging.buttonsExt    = v > 255 ? 255 : v;
   else if (!strcmp(key, "hwFilterA")) staging.hwFilterA    = v > 255 ? 255 : v;
+  else if (!strcmp(key, "term0"))    staging.term[0]       = v > 255 ? 255 : v;
+  else if (!strcmp(key, "term1"))    staging.term[1]       = v > 255 ? 255 : v;
   else stageError("unknown setting %s", key);
 }
 
@@ -2324,6 +2377,7 @@ static void cmdXop(char *p) {
 static void runConfig(CfgSource src) {
   normalizeConfig(cfg);
   cfgSource = src;
+  applyTerm();
   applyConfig();
 }
 
@@ -2701,9 +2755,11 @@ void setup() {
   // neither transceiver can glitch its bus while the other channel starts.
   for (uint8_t ch = 0; ch < 2; ch++) {
     pinMode(CH_RX[ch], INPUT);
-    digitalWrite(CH_TX[ch], HIGH);
+    gpio_set_level(CH_TX[ch], 1);     // not digitalWrite(): it does nothing before pinMode()
     pinMode(CH_TX[ch], OUTPUT);
+    gpio_set_level(CH_TX[ch], 1);
   }
+  termInit();
 
   // Wake the transceivers: RS and shutdown LOW = normal mode.
   for (uint8_t ch = 0; ch < 2; ch++) {
@@ -2752,6 +2808,9 @@ void setup() {
   busChannel[BUS_B] = hwSwap ? 0 : 1;
   hwBaud[BUS_A] = cfg.baud[BUS_A];
   hwBaud[BUS_B] = cfg.baud[BUS_B];
+
+  applyTerm();
+  if (termOut[0] || termOut[1]) delay(TERM_SETTLE_MS);   // relays settled before CAN starts
 
   applyConfig();                                  // before the buses start delivering frames
   canOk[BUS_A] = initBus(BUS_A, hwBaud[BUS_A]);

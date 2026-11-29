@@ -16,7 +16,7 @@ This is the same help that is built into the config tool (press <kbd>?</kbd> on 
 
 ## Getting started
 
-This page sets up and watches the CAN isolator (TechOverflow CANipulator) over its USB-C cable. Everything runs in this page: nothing is installed and nothing goes to the internet.
+This page sets up and watches the CAN isolator (TechOverflow CANipulator or DTM4 CAN Gateway rev C) over its USB-C cable. Everything runs in this page: nothing is installed and nothing goes to the internet.
 
 1. **Use Chrome or Edge** on a Mac, Windows or Linux computer. Safari and Firefox can’t talk to USB serial devices, and phones and tablets can’t either. In the ConfigTool folder, double-click `Open Config Tool.command` (Mac) or `Open Config Tool.bat` (Windows): it opens the page in Chrome, or Edge if Chrome isn’t installed.
 2. **Close other serial programs** (PlatformIO monitor, Arduino IDE serial monitor). Only one program can use the port at a time.
@@ -159,6 +159,7 @@ In a generated frame the checksum is always worked out last, over the finished b
 
 - **Bit rates** for each bus (125k / 250k / 500k / 1M). Take effect after Save + restart.
 - **Connectors:** normally Bus A is on CAN0 and Bus B on CAN1; swap if the harness is the other way round. Only the physical connector changes. Takes effect after Save + restart.
+- **120 Ω termination** (DTM4 CAN Gateway rev C, firmware 2.9+; hidden on other boards): one switch for Port 1 (CAN0) and one for Ports 2–6 (CAN1, one bus). Turn it on only if the board is at a physical end of that bus, which with several branches on ports 2–6 it usually isn’t. Works as soon as you Send, without a restart; Save keeps it. It stays with the connector if you swap the buses. Both are off on factory defaults, and loading a settings file from older firmware sets both off. The terminators open whenever the board is unpowered, restarting or being flashed, and on firmware older than 2.9. The status shows what is commanded: the board can’t measure termination.
 - **IDs not in the route table:** A → B *Drop* (whitelist) is what protects the ECU from the chassis bus. B → A *Pass* keeps every chassis-side device that listens to the ECU working.
 - **Hardware filter on Bus A:** the CAN controller rejects chassis-side frames the isolator has no use for, so they cost no CPU. Worked out from the routes automatically. It is off when A → B passes unrouted IDs or when anything needed from Bus A is 29-bit (in this mode the hardware rejects every 29-bit frame), and opens while the sniffer or monitor captures Bus A.
 - **TX max age:** a frame that can’t be sent within this time is discarded instead of sent late. Keep it a little above your slowest important period.
@@ -385,7 +386,7 @@ The bit grids in this page show bits 7 → 0 left to right, one row per byte; ho
 ### A bus shows Error passive or Bus-off
 
 - Is the other node powered and connected? A bus with only the isolator on it can’t acknowledge frames.
-- Check CAN-H / CAN-L aren’t swapped and that the bus has 120 Ω at each end. The CANipulator’s termination is a solder jumper per channel, open from the factory; the ECU side usually needs it bridged.
+- Check CAN-H / CAN-L aren’t swapped and that the bus has 120 Ω at each end. The ECU side usually needs the isolator’s own termination on. DTM4 CAN Gateway rev C: switch it under **Bus settings** (both off from the factory). CANipulator: bridge the solder jumper for that channel (open from the factory).
 - Check both buses run the bit rate set on Bus settings.
 
 ### A frame isn’t reaching the other side

@@ -11,8 +11,8 @@
 </p>
 
 <p align="center">
-  <img alt="Firmware 2.8.0" src="https://img.shields.io/badge/firmware-2.8.0-a3263f">
-  <img alt="ESP32-C6" src="https://img.shields.io/badge/hardware-ESP32--C6%20CANipulator-2f6fd6">
+  <img alt="Firmware 2.9.0" src="https://img.shields.io/badge/firmware-2.9.0-a3263f">
+  <img alt="ESP32-C6" src="https://img.shields.io/badge/hardware-ESP32--C6-2f6fd6">
   <img alt="Chrome or Edge" src="https://img.shields.io/badge/config%20tool-Chrome%20%7C%20Edge-d9822b">
   <img alt="GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-555">
 </p>
@@ -44,6 +44,7 @@ The isolator splits the network in two:
 | ⏱ **Generated frames** | Up to 8 frames the isolator builds on a timer from cached source data (scale, offset, counters, checksums/CRC-8), e.g. dash frames the ECU can't produce. They stop automatically when their source goes stale. |
 | #️⃣ **Checksums** | Sum, XOR, nibble and CRC-8 checksums (with presets such as SAE J1850 and AUTOSAR) for modules that reject frames without a valid one. |
 | 📄 **DBC export** | Writes a `.dbc` of exactly what the isolator sends on a bus — merged bytes keep their signal names, rescaled copies their units — ready to import into the ECU software. |
+| 🔌 **Switchable termination** | On the DTM4 CAN Gateway rev C, turn each connector's 120 Ω terminator on or off from the page. |
 | 🛡 **Hardware filter** | Bus A's CAN controller rejects frames nothing needs, so a flooded chassis bus costs no CPU. |
 | 🔍 **Find signals** | ID sniffer, frame monitor with a bit analyzer, and **What changed?**, which finds the bit behind a button or switch by comparing a "background" capture with the action. |
 | 📈 **Graph** | Plot DBC or hand-defined signals over time, live or from a recording, with a crosshair synced across charts. |
@@ -71,7 +72,7 @@ The isolator splits the network in two:
 ## Quick start
 
 **You need:**
-- a TechOverflow CANipulator (ESP32-C6, two CAN transceivers)
+- a supported board: TechOverflow CANipulator, or DTM4 CAN Gateway rev C (both ESP32-C6, same firmware)
 - a USB-C data cable
 - Chrome or Edge on a Mac, Windows or Linux computer
 
@@ -88,7 +89,7 @@ The isolator splits the network in two:
 
 4. **Wire it in:**
    - Bus A goes to the chassis side and Bus B to the ECU.
-   - Bus B usually needs the board's 120 Ω termination jumper bridged.
+   - Bus B usually needs the board's 120 Ω termination. Gateway rev C: turn it on under **Bus settings**. CANipulator: bridge that channel's solder jumper.
    - The Status tab should show both buses *Active*.
 
 > [!TIP]
@@ -239,7 +240,7 @@ node tools/export-guide.js    # rewrites docs/USER-GUIDE.md
 
 ### Older hardware
 
-Only the CANipulator (ESP32-C6) is supported. The earlier Teensy 4.0 version is deprecated and preserved at the tag [`teensy-final`](../../tree/teensy-final).
+The CANipulator and the DTM4 CAN Gateway rev C (both ESP32-C6) are supported; the firmware detects which one it is on. The earlier Teensy 4.0 version is deprecated and preserved at the tag [`teensy-final`](../../tree/teensy-final).
 
 ## Roadmap
 
