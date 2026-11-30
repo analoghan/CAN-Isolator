@@ -4,20 +4,23 @@ Ideas under consideration. Nothing here is scheduled yet.
 
 ## To evaluate
 
-### Bluetooth LE connection (monitor without USB)
+### Bluetooth LE monitoring: finish testing
 
-Use the config tool from a laptop (or Android phone) over Bluetooth instead of the USB cable.
+Built in firmware 2.11 (monitoring only, off until a PIN is set over USB): see [Monitoring over Bluetooth](USER-GUIDE.md). Tested on the CANipulator board with Chrome on macOS, 2026-11-30.
 
-- **How:** the board would accept the same text commands over a Bluetooth LE service as over USB, and the page would gain a second transport, so Connect offers "USB" or "Bluetooth". Every tab would keep working.
-- **Browsers:** Chrome and Edge on macOS and Windows 10/11 (and Android) support Web Bluetooth. On Linux, Chrome may need a setting enabled. iPhone browsers don't support it.
-- **Good fit:** status, bus load, event history, ID sniffer, reading and sending settings (8–15 KB), and the monitor or graphs filtered to a few IDs.
-- **Poor fit (keep on USB):** recording a whole busy bus, replay, and firmware updates. Bluetooth carries roughly a tenth of what USB does.
-- **Security:** read-only by default. Changing settings over Bluetooth would require pairing with a PIN set over USB, and there would be a setting to turn Bluetooth off entirely.
-- **To check first:**
-  - **Antenna.** Gateway7's ESP32-C6-MINI-**1U** has no built-in antenna, only a connector for an external 2.4 GHz one. Without an antenna the range is a few centimetres. In a metal enclosure the antenna must be outside it.
-  - **Forwarding speed.** The C6 has one processor core shared between the Bluetooth stack and CAN forwarding. Measure latency with Bluetooth connected and busy. The bar is the same as for USB: typically 0.1–0.2 ms, and no frame over 2 ms.
-  - **Size.** The Bluetooth stack adds about 100 KB of firmware and 30–50 KB of RAM. Both fit within current headroom.
-- **Effort:** medium to large.
+- **Proven:** pairing with a PIN, refusal of a wrong PIN, reconnecting without it, and the hand-off between USB and Bluetooth. At about 78% bus load with a Bluetooth link: about 0.1 ms typical, 1.5 ms worst, no frame over 2 ms in 1.8 million (two 10-minute runs), and no link drops in an hour.
+- **Still to test:**
+  - a full hour with no frame over 2 ms (the one-hour run was disturbed by its own measuring)
+  - the lockout after five wrong PINs
+  - pausing while pairing writes flash
+  - Gateway7, which needs an external antenna (the ESP32-C6-MINI-1U has none)
+  - range, a full hour in a car, Windows and Android
+- **Limits:** about 480 monitor frames/s, set by the round trip of about 60 ms per reply.
+- **Cost:** 434 KB of firmware and about 95 KB of RAM. The CAN task runs at priority 24 while Bluetooth is on, above the Bluetooth controller.
+
+### Shorter forwarding pause on "Send to board"
+
+Sending settings pauses forwarding for about 26 ms with 19 routes and 146 ms with 128, over USB. The reported CPU load is also far too low.
 
 ## Other ideas
 

@@ -10,7 +10,7 @@ This is the same help that is built into the config tool (press <kbd>?</kbd> on 
 
 **Tabs:** [Status tab](#status-tab) · [Routes tab](#routes-tab) · [Transforms tab](#transforms-tab) · [Buttons tab (old wheel merge)](#buttons-tab-old-wheel-merge) · [Generated frames tab](#generated-frames-tab) · [Bus settings tab](#bus-settings-tab) · [ID sniffer tab](#id-sniffer-tab) · [Frame monitor and bit analyzer](#frame-monitor-and-bit-analyzer) · [Graph tab](#graph-tab) · [Record & replay tab](#record--replay-tab) · [Send test frames tab](#send-test-frames-tab) · [DBC files tab](#dbc-files-tab)
 
-**How to:** [How-to recipes](#how-to-recipes) · [Updating the firmware](#updating-the-firmware) · [Recovery and backups](#recovery-and-backups)
+**How to:** [Monitoring over Bluetooth (firmware 2.11+)](#monitoring-over-bluetooth-firmware-211) · [How-to recipes](#how-to-recipes) · [Updating the firmware](#updating-the-firmware) · [Recovery and backups](#recovery-and-backups)
 
 **Reference:** [Bit numbering (Motorola and Intel)](#bit-numbering-motorola-and-intel) · [Troubleshooting](#troubleshooting) · [Status LED](#status-led) · [Safety notes](#safety-notes) · [Glossary](#glossary)
 
@@ -160,6 +160,7 @@ In a generated frame the checksum is always worked out last, over the finished b
 - **Bit rates** for each bus (125k / 250k / 500k / 1M). Take effect after Save + restart.
 - **Connectors:** normally Bus A is on CAN0 (Port 1) and Bus B on CAN1 (Ports 2–6); swap if the harness is the other way round. Only the physical connector changes. Takes effect after Save + restart.
 - **120 Ω termination** (firmware 2.9+; hidden on boards without it): one switch for Port 1 (CAN0) and one for Ports 2–6 (CAN1, one bus). Turn it on only if the board is at a physical end of that bus, which with several branches on ports 2–6 it usually isn’t. Works as soon as you Send, without a restart; Save keeps it. It stays with the connector if you swap the buses. Both are off on factory defaults, and loading a settings file from older firmware sets both off. The terminators open whenever the board is unpowered, restarting or being flashed, and on firmware older than 2.9. The status shows what is commanded: the board can’t measure termination.
+- **This board** (firmware 2.10+, while connected): a name to tell boards apart, shown at the top of the page, and the board’s unique hardware ID. “Set name” stores it at once, with no Send or Save; do it with the engine off. An empty name removes it. The name stays with the board: settings files don’t carry it, and a factory reset keeps it.
 - **IDs not in the route table:** A → B *Drop* (whitelist) is what protects the ECU from the chassis bus. B → A *Pass* keeps every chassis-side device that listens to the ECU working.
 - **Hardware filter on Bus A:** the CAN controller rejects chassis-side frames the isolator has no use for, so they cost no CPU. Worked out from the routes automatically. It is off when A → B passes unrouted IDs or when anything needed from Bus A is 29-bit (in this mode the hardware rejects every 29-bit frame), and opens while the sniffer or monitor captures Bus A.
 - **TX max age:** a frame that can’t be sent within this time is discarded instead of sent late. Keep it a little above your slowest important period.
@@ -261,6 +262,46 @@ Writes a `.dbc` file of the frames the isolator puts on one bus (choose Bus B fo
 - Copies with scaling get the matching scaling: if the source is `raw × F + O` and the copy is `× f + o`, the new signal is `raw × F/f + (O − o·F/f)`, so it still reads in the original units.
 - Counters and checksums are listed by name. A copied field with no DBC name is called after its source (e.g. `ID_178_byte6`).
 - Where two signals cover the same bits, the one written later wins, as it does in the frame. ID ranges are left out (a DBC lists single IDs). It describes the settings in this page, including unsent edits.
+
+
+## Monitoring over Bluetooth (firmware 2.11+)
+
+Watch the board without a cable. **Over Bluetooth the board can only be watched.** Changing settings, sending frames, replay and firmware always need USB, and the board itself refuses them over Bluetooth, whatever program asks.
+
+### Turn it on
+
+1. Connect by USB, with the engine off: writing flash can pause forwarding for a moment.
+2. Open **Bus settings → Bluetooth monitoring**, type a 6-digit PIN, click **Set PIN and turn on**, then **Restart now**.
+
+Bluetooth is off until a PIN is set, and **Turn Bluetooth off** (then a restart) switches the radio off again. The PIN stays with the board: settings files don’t carry it, a factory reset keeps it, and it can’t be read back. Changing it forgets every paired computer; remove the board from the computer’s Bluetooth settings before pairing again.
+
+### Connect
+
+1. Disconnect USB in the page if it’s connected, and wait a few seconds.
+2. Click **Bluetooth…** and choose the board (its name, or “CAN Isolator”, and the last four characters of its hardware ID).
+3. The first time, the computer asks for the PIN. After that it connects without asking.
+
+Use Chrome or Edge. Tested so far with Chrome on a Mac; Windows and Android should work but are untested. iPhone and iPad browsers can’t use Bluetooth this way.
+
+### What works
+
+- **Live over Bluetooth:** Status (with event history), ID sniffer, Frame monitor, Graph, DBC files.
+- **View only:** Routes, Transforms, Generated frames, Bus settings.
+- **USB only** (🔒): Record & replay, Send test frames, firmware updates, and every change to the board.
+
+The monitor carries about 480 frames a second. Filter to the IDs you need; on a busy bus the rest are counted as lost.
+
+### USB comes first
+
+While USB is in use, Bluetooth stays connected but pauses: an amber bar says **Paused** and the old data is dimmed. It continues by itself a few seconds after USB is disconnected.
+
+### Wrong PIN
+
+Five wrong PINs stop all new pairing until the board restarts. Computers that are already paired keep working.
+
+### Range
+
+Gateway7 has no antenna of its own: connect a 2.4 GHz antenna, and mount it outside a metal enclosure. Without one the range is a few centimetres.
 
 
 ## How-to recipes
@@ -403,7 +444,15 @@ The bit grids in this page show bits 7 → 0 left to right, one row per byte; ho
 
 ### The monitor reports lost frames
 
-USB can’t carry a whole busy bus; add narrower filters.
+USB can’t carry a whole busy bus, and Bluetooth only about 480 frames a second; add narrower filters.
+
+### The board isn’t in the Bluetooth list, or won’t connect
+
+- Bluetooth is off until a PIN is set and the board restarted: check **Bus settings → Bluetooth monitoring** over USB.
+- Check the antenna. A loose one makes the board disappear.
+- Only one computer can be connected at a time, and USB comes first: disconnect USB in the page and wait a few seconds.
+- If the PIN was changed, remove the board in the computer’s Bluetooth settings and pair again.
+- If Bus settings says *Locked*, restart the board.
 
 ### A replay shows Late or Pauses
 

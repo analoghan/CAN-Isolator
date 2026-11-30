@@ -236,6 +236,23 @@
   .welcome .actions button { padding: 9px 18px; font-size: 14.5px; }
   .welcome .hint { margin: 6px 0; }
   .welcome .newhere { font-size: 14.5px; font-weight: 600; }
+  /* Bluetooth: monitoring only. A different bar, and tabs grouped by what works. */
+  :root { --ble: #1f5fd0; --ble-bg: #e6efff; }
+  @media (prefers-color-scheme: dark) { :root { --ble: #8fb6ff; --ble-bg: #16284a; } }
+  .ble-group { display: none; }
+  body.ble header { border-top-color: var(--ble); }
+  body.ble #connPill { background: var(--ble-bg); color: var(--ble); font-weight: 600; }
+  body.ble nav { flex-wrap: wrap; }
+  body.ble .ble-group { display: inline-flex; align-items: center; font-size: 11.5px; font-weight: 700; padding: 0 4px 0 14px; color: var(--muted); }
+  body.ble .g-live { order: 1; color: var(--ble); } body.ble nav button[data-ble=live] { order: 2; }
+  body.ble .g-view { order: 3; } body.ble nav button[data-ble=view] { order: 4; }
+  body.ble .g-usb { order: 5; } body.ble nav button[data-ble=usb] { order: 6; opacity: .55; }
+  body.ble nav button[data-ble=usb]::before { content: "🔒 "; font-size: 11px; }
+  body.ble nav button.help-tab { order: 7; }
+  #bleBar { background: var(--ble-bg); color: var(--ble); padding: 8px 20px; font-size: 13.5px; border-bottom: 1px solid var(--line); }
+  body.ble main[inert] { opacity: .75; }
+  body.ble-paused #bleBar { background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+  body.ble-paused main { opacity: .45; }
 </style>
 </head>
 <body>
@@ -247,10 +264,14 @@
   <span id="fwInfo" class="muted" style="font-size:12.5px"></span>
   <span class="spacer"></span>
   <span class="seg" id="numFmt" title="Show IDs and data in hex or decimal. Typing 0x… always means hex."><button data-f="hex">Hex</button><button data-f="dec">Dec</button></span>
+  <button id="btnBle" title="Watch a board over Bluetooth (monitoring only). Needs a Bluetooth PIN set on the board over USB.">Bluetooth…</button>
   <button id="btnConnect" class="primary">Connect</button>
 </header>
 
 <nav id="tabs">
+  <span class="ble-group g-live">Live over Bluetooth</span>
+  <span class="ble-group g-view">View only</span>
+  <span class="ble-group g-usb">USB only</span>
   <button data-tab="status" class="active">Status</button>
   <button data-tab="routes">Routes</button>
   <button data-tab="transforms">Transforms</button>
@@ -265,6 +286,8 @@
   <button data-tab="dbc">DBC files</button>
   <button data-tab="help" class="help-tab" title="Help for the tab you're on (keyboard: ?)">? Help</button>
 </nav>
+
+<div id="bleBar" hidden></div>
 
 <main id="main"></main>
 
@@ -347,9 +370,12 @@ function locked(fn) {
 
 async function request(line, match, timeoutMs = 2500) {
   const name = line.split(' ')[0];
-  const p = expect(match || ((o) => (o.t === 'ok' || o.t === 'err') && o.re === name), timeoutMs, name);
+  if (bleMode() && !BLE_CMDS.has(name)) throw new Error('This needs USB. Bluetooth is for monitoring only.');
+  const p = expect((o) => (o.t === 'err' && o.re === name) ? o : match ? match(o) : o.t === 'ok' && o.re === name, timeoutMs, name);
   await sendRaw(line + '\n');
-  return p;
+  const r = await p;
+  if (match && r.t === 'err' && r.re === name) throw new Error(r.msg);
+  return r;
 }
 
 async function requestOk(line, timeoutMs) {
@@ -366,8 +392,8 @@ const cmd = {
   stat:  () => locked(() => request('stat', (o) => o.t === 'stat')),
   sniff: () => locked(() => {
     const got = [];
-    const p = expect((o) => { if (o.t === 'sniff') { got[o.b] = o; if (got[0] && got[1]) return got; } return false; }, 2500, 'sniff');
-    return sendRaw('sniff\n').then(() => p);
+    const p = expect((o) => { if (o.t === 'err' && o.re === 'sniff') return o; if (o.t === 'sniff') { got[o.b] = o; if (got[0] && got[1]) return got; } return false; }, 2500, 'sniff');
+    return sendRaw('sniff\n').then(() => p).then((r) => { if (r.t === 'err') throw new Error(r.msg); return r; });
   }),
   simple: (line, timeoutMs) => locked(() => requestOk(line, timeoutMs)),
 };
@@ -392,7 +418,8 @@ async function connect() {
 async function openPort(port, quiet, keepEdits) {
   try { await port.open({ baudRate: 115200 }); }
   catch (e) {
-    if (!quiet) toast('Could not open the port: ' + e.message + '. Is another program (serial monitor, PlatformIO, Arduino IDE) using it?', true);
+    if (!quiet && port.ble) toast('Bluetooth connection failed: ' + e.message + '. Check the PIN. If you changed it, remove the board in your computer’s Bluetooth settings first.', true);
+    else if (!quiet) toast('Could not open the port: ' + e.message + '. Is another program (serial monitor, PlatformIO, Arduino IDE) using it?', true);
     return false;
   }
   link.port = port;
@@ -415,7 +442,7 @@ async function openPort(port, quiet, keepEdits) {
     startPolling();
     if (!quiet) toast('Connected to ' + h.fw + ' ' + h.ver);
   } catch (e) {
-    if (!quiet) toast(e.message + '. Is this a CAN isolator running firmware 2.0 or newer?', true);
+    if (!quiet) toast(e.message + (port.ble ? '. The board may be in use over USB, or not paired.' : '. Is this a CAN isolator running firmware 2.0 or newer?'), true);
     await disconnect();
     render();
     return false;
@@ -431,6 +458,7 @@ async function disconnect() {
   if (state.chg.timer) { clearInterval(state.chg.timer); state.chg.timer = null; state.chg.phase = state.chg.base.size ? 'ready' : 'idle'; }
   const port = link.port;
   link.port = null;
+  state.blePaused = '';
   state.connected = false;
   try { await link.reader?.cancel(); } catch {}
   try { await link.readClosed; } catch {}
@@ -438,6 +466,102 @@ async function disconnect() {
   try { await port?.close(); } catch {}
   link.reader = link.writer = null;
   render();
+}
+
+// ---------------------------------------------------------------------------
+// Bluetooth: monitoring only. The board enforces this (it refuses every other
+// command over Bluetooth); the page only makes it clear.
+// ---------------------------------------------------------------------------
+const BLE_CMDS = new Set(['hello', 'get', 'ev', 'stat', 'ping', 'sniff', 'mon']);
+const BLE_TABS = { status: 'live', sniffer: 'live', monitor: 'live', graph: 'live', dbc: 'live', help: 'live',
+                   routes: 'view', transforms: 'view', buttons: 'view', generated: 'view', settings: 'view',
+                   replay: 'usb', send: 'usb', firmware: 'usb' };
+const bleMode = () => !!link.port?.ble;
+const bleTab = () => bleMode() ? BLE_TABS[state.tab] || 'usb' : null;
+const nus = (n) => `6e40000${n}-b5a3-f393-e0a9-e50e24dcca9e`;
+
+// Looks like a Web Serial port, so the rest of the page doesn't need to know.
+class BlePort {
+  constructor(dev) { this.dev = dev; this.ble = true; }
+  async open() {
+    try {
+      const g = await this.dev.gatt.connect(), s = await g.getPrimaryService(nus(1));
+      const rx = await s.getCharacteristic(nus(2)), tx = await s.getCharacteristic(nus(3));
+      let ctl, over = false;
+      const end = () => { if (!over) { over = true; try { ctl.close(); } catch {} } };
+      this.readable = new ReadableStream({ start: (c) => { ctl = c; }, cancel: () => { over = true; } });
+      this.writable = new WritableStream({ async write(b) { for (let i = 0; i < b.length; i += 180) await rx.writeValueWithoutResponse(b.slice(i, i + 180)); } });
+      tx.addEventListener('characteristicvaluechanged', (e) => {
+        const v = e.target.value;
+        if (!over) ctl.enqueue(new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength)));
+      });
+      this.dev.addEventListener('gattserverdisconnected', end, { once: true });
+      await tx.startNotifications();                 // the computer asks for the PIN here the first time
+    } catch (e) { try { this.dev.gatt.disconnect(); } catch {} throw e; }
+  }
+  async close() { this.dev.gatt.disconnect(); }
+}
+
+async function connectBle() {
+  if (!navigator.bluetooth) { toast('This browser can’t use Bluetooth. Use Google Chrome or Microsoft Edge (not on iPhone or iPad).', true); return; }
+  if (state.editDirty && !confirm('You have edits that are not on a board. Connecting loads the board’s settings and drops them. Continue?')) return;
+  let dev;
+  try { dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [nus(1)] }] }); }
+  catch (e) { if (e?.name !== 'NotFoundError') toast('Bluetooth: ' + (e?.message || e), true); return; }
+  toast('Connecting. If your computer asks for a PIN or passkey, type the board’s Bluetooth PIN.');
+  const port = new BlePort(dev);
+  if (await openPort(port, false, false) && bleTab() !== 'live') { state.tab = 'status'; render(); }
+}
+
+function updateBle() {
+  const on = bleMode() && state.connected, tab = bleTab(), bar = $('#bleBar');
+  document.body.classList.toggle('ble', on);
+  for (const b of document.querySelectorAll('#tabs button')) b.dataset.ble = BLE_TABS[b.dataset.tab] || 'usb';
+  bar.hidden = !on;
+  const why = on ? state.blePaused : '';
+  document.body.classList.toggle('ble-paused', !!why);
+  if (why) bar.textContent = 'Paused: ' + why + '. What you see below is from before and is not live. It continues by itself' +
+    (/USB/.test(why) ? ' a few seconds after USB is disconnected.' : ' when the board answers again.');
+  else if (on) bar.textContent = 'Bluetooth · monitoring only. ' +
+    (tab === 'view' ? 'You can read these settings but not change them. Connect by USB to edit.'
+     : tab === 'usb' ? 'This tab needs USB.'
+     : state.tab === 'monitor' || state.tab === 'graph' ? 'Up to about 480 frames a second: filter to the IDs you need, or frames will be missed.'
+     : 'Nothing on the board can be changed over this connection.');
+  $('#main').inert = on && tab === 'view';
+  $('#btnBle').hidden = state.connected || !navigator.bluetooth;
+}
+
+function usbOnlyView() {
+  const why = { replay: 'Recording and replay need more speed and control than Bluetooth gives. To watch a few IDs, use the Frame monitor or Graph.',
+                send: 'Sending frames is not possible over Bluetooth, so nobody in radio range can put frames on your buses.',
+                firmware: 'Firmware can only be installed over USB.' }[state.tab] || 'This needs the USB cable.';
+  return h('div', { class: 'panel' }, h('h2', {}, 'Connect by USB to use this tab'), h('p', {}, why));
+}
+
+// Bluetooth PIN (Bus settings, USB only). Not part of the settings file.
+const hasBle = () => !!state.hello?.features?.includes('ble');
+async function setBlePin(v) {
+  try {
+    const r = await cmd.simple('blepin ' + v, 4000);
+    Object.assign(state.hello.ble, { pin: r.pin, pending: r.pending });
+    toast(!r.pending ? 'Saved.' : r.pin ? 'PIN saved. Restart the board to use it.' : 'Bluetooth will be off after a restart.');
+  } catch (e) { toast('Not changed: ' + e.message, true); }
+  render();
+}
+function blePinPanel() {
+  if (!state.connected || !hasBle() || bleMode()) return null;
+  const b = state.hello.ble;
+  const btn = h('button', { class: 'small', id: 'blePinSet', style: 'margin-left:8px', disabled: true, onclick: () => setBlePin(inp.value) }, b.pin ? 'Change PIN' : 'Set PIN and turn on');
+  const inp = h('input', { id: 'blePin', type: 'password', inputmode: 'numeric', autocomplete: 'off', maxlength: 6, placeholder: '6 digits', style: 'width:110px',
+    oninput: () => { const bad = /\D/.test(inp.value); inp.classList.toggle('bad', bad); btn.disabled = !/^\d{6}$/.test(inp.value); } });
+  return h('div', { class: 'panel', id: 'blePanel' },
+    h('h2', {}, 'Bluetooth monitoring'),
+    h('div', { class: 'field' }, h('label', {}, 'Now'), h('div', {}, b.locked ? 'Locked: too many wrong PINs. Restart the board to allow pairing again.'
+      : b.on ? `On, as “${b.adv}”` : 'Off', b.pending ? h('span', { class: 'badge warn', style: 'margin-left:8px' }, 'Restart needed') : null)),
+    h('div', { class: 'field' }, h('label', {}, b.pin ? 'New PIN' : 'PIN'), h('div', {}, inp, btn,
+      b.pin ? h('button', { class: 'small', style: 'margin-left:8px', onclick: () => setBlePin('off') }, 'Turn Bluetooth off') : null,
+      b.pending ? h('button', { class: 'small', style: 'margin-left:8px', onclick: () => actBoard('reboot', '', 'Restart the isolator? CAN forwarding stops for about half a second.') }, 'Restart now') : null)),
+    h('p', { class: 'hint' }, 'Off until you set a PIN. Each computer is asked for it once, when it first connects. Changing the PIN forgets every paired computer; five wrong tries stop new pairing until a restart. Over Bluetooth the board can only be watched: settings, sending frames, replay and firmware always need USB. Set it, and pair, with the engine off: writing flash can pause forwarding for a moment. The PIN stays with the board (not in settings files, kept by a factory reset) and can’t be read back.'));
 }
 
 function handleDisconnect(msg) {
@@ -623,7 +747,7 @@ async function pollMon() {
   monPolling = true;
   try {
     let got = 0;
-    const max = state.rec.on ? 40 : 8;                // recording: empty the board's buffer faster
+    const max = bleMode() ? 4 : state.rec.on ? 40 : 8;                // recording: empty the board's buffer faster
     for (let i = 0; i < max; i++) {                    // empty the board's buffer
       const d = await lockedBg(() => request('mon', (o) => o.t === 'mon'));
       state.monLost += d.lost;
@@ -648,8 +772,14 @@ let statPolling = false;
 async function poll() {
   if (!state.connected || link.busy - link.bg > 0 || statPolling) return;
   statPolling = true;
+  const port = link.port;
   try {
     const s = await cmd.stat();
+    if (state.blePaused) {                             // USB may have changed the settings meanwhile
+      state.hello = await cmd.hello();
+      await reloadFromBoard();
+      state.blePaused = ''; render();
+    }
     loadUpdate(s, state.stat);
     if (state.stat) {
       const dt = (s.up - state.stat.up) / 1000;
@@ -661,7 +791,9 @@ async function poll() {
     if (state.sniffOn && (state.tab === 'sniffer' || state.chg.phase === 'base' || state.chg.phase === 'act')) await sniffNow();
     if (state.tab === 'status' || state.tab === 'sniffer') renderTab(true);
     updateHeader();
-  } catch (e) { /* a missed poll is fine */ }
+  } catch (e) {                                        // a missed poll is fine, but never show old data as live
+    if (port?.ble && port === link.port) { state.blePaused = e.message; updateBle(); }
+  }
   statPolling = false;
 }
 
@@ -775,13 +907,17 @@ function toast(msg, err) {
 let busyLabel = '';
 function setActionMsg(s) { busyLabel = s; updateHeader(); }
 function closeMenu() { $('#moreMenu').open = false; }
-function markDirty() { state.editDirty = true; updateHeader(); }
+function markDirty() {
+  if (bleMode()) { state.edit = fromBoard(state.board); toast('Settings can’t be changed over Bluetooth. Connect by USB.', true); renderTab(false); return; }
+  state.editDirty = true; updateHeader();
+}
 
 // ===========================================================================
 // Header and action bar
 // ===========================================================================
 function updateHeader() {
-  if (!('serial' in navigator)) {
+  if (!('serial' in navigator) && navigator.bluetooth) $('#btnConnect').hidden = !state.connected;
+  else if (!('serial' in navigator)) {
     const b = $('#btnConnect');
     b.textContent = 'Needs Chrome or Edge';
     b.title = 'Safari and Firefox can’t talk to USB serial devices. Open this page in Chrome or Edge.';
@@ -790,6 +926,10 @@ function updateHeader() {
   cp.className = 'pill ' + (state.connected ? 'ok' : '');
   cp.lastElementChild.textContent = state.connected ? 'Connected' : 'Not connected';
   $('#btnConnect').textContent = state.connected ? 'Disconnect' : 'Connect';
+  const bn = state.connected ? state.hello?.name || '' : '';
+  document.title = (bn ? bn + ' · ' : '') + 'CAN Isolator Config';
+  if (state.connected) cp.lastElementChild.textContent = (bleMode() ? 'Bluetooth, monitoring only' : 'Connected') + (bn ? ': ' + bn : '');
+  updateBle();
   $('#fwInfo').textContent = state.hello && state.connected ? `${state.hello.fw} ${state.hello.ver} · last reset: ${state.hello.reset}` : '';
 
   const pill = $('#cfgPill');
@@ -802,7 +942,7 @@ function updateHeader() {
     else { pill.className = 'pill ok'; pill.textContent = b.saved ? 'Board running its saved settings' : 'Board running factory defaults'; }
   } else pill.hidden = true;
 
-  $('#actionbar').hidden = !state.edit;
+  $('#actionbar').hidden = !state.edit || bleMode();
   const c = state.connected;
   $('#btnSend').disabled = !c || !state.editDirty;
   $('#btnSave').disabled = !c || (!state.editDirty && !(b && b.dirty));
@@ -829,7 +969,9 @@ function renderTab(live) {
   for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('active', b.dataset.tab === state.tab);
   const main = $('#main');
   if (state.tab === 'help') { if (!live) main.replaceChildren(helpView()); return; }   // help works offline / unsupported browsers too
-  if (!('serial' in navigator)) { main.replaceChildren(unsupportedView()); return; }
+  if (!('serial' in navigator) && !navigator.bluetooth) { main.replaceChildren(unsupportedView()); return; }
+  updateBle();
+  if (bleTab() === 'usb') { if (!live) main.replaceChildren(usbOnlyView()); return; }
   if (!state.edit) { if (!live) main.replaceChildren(emptyView()); return; }
   if (live) {
     // Live refresh: only redraw the parts that show board data, keep inputs intact.
@@ -876,6 +1018,7 @@ function emptyView() {
         win ? 'Click Connect and pick “USB Serial Device (COM…)” or “USB JTAG/serial debug unit”.' : 'Click Connect and pick “USB JTAG/serial debug unit”.')),
     h('div', { class: 'actions' },
       h('button', { class: 'primary', onclick: connect }, 'Connect'),
+      navigator.bluetooth ? h('button', { onclick: connectBle }, 'Monitor over Bluetooth') : null,
       h('button', { onclick: () => $('#fileInput').click() }, 'Open a settings file (offline)')),
     h('p', {}, h('a', { href: '#', class: 'newhere', onclick: (e) => { e.preventDefault(); openHelp('start'); } }, 'New here? Read “Getting started” →'))));
 }
@@ -1132,6 +1275,8 @@ function settingsView() {
         h('div', {}, yesno(m.swap, v => m.swap = v, 'Swapped: Bus A on Ports 2–6 (CAN1), Bus B on Port 1 (CAN0)', 'Normal: Bus A on Port 1 (CAN0), Bus B on Ports 2–6 (CAN1)'), restart(hw && m.swap !== hw.swap)),
         h('p', { class: 'hint' }, 'Only the physical connector changes; A is always the chassis side and B the ECU.'))),
     termPanel(m, hw, yesno),
+    namePanel(),
+    blePinPanel(),
     h('div', { class: 'panel' },
       h('h2', {}, 'IDs not in the route table'),
       h('div', { class: 'field' }, h('label', {}, 'A → B (chassis → ECU)'), h('div', {}, yesno(m.def[0], v => m.def[0] = v, 'Pass', 'Drop (whitelist)')),
@@ -1155,6 +1300,40 @@ function settingsView() {
         '“Send to board” runs the settings immediately but only in memory; a power cycle goes back to the saved settings, so you can test safely. ',
         '“Save to board” writes flash, which pauses CAN reception for a moment: save with the engine off. ',
         'No computer? Press the BOOT button through its pin hole in the bottom of the housing and hold it for 3 seconds while the isolator is running to erase the saved settings and restart on the factory defaults (the LED flashes white). Don’t hold BOOT while powering up: that starts the flashing mode instead.')));
+}
+
+// The board's name. Not part of the settings: written to the board at once.
+const hasName = () => !!state.hello?.features?.includes('name');
+let nameDraft = null;                                // { mac, v }: typed but not set yet
+const badName = (v, max) => v.length > max || /[^\x20-\x7e]|["\\]/.test(v);
+async function setBoardName(v) {
+  const name = v.trim();
+  try {
+    const r = await cmd.simple(name ? 'name ' + name : 'name', 4000);
+    state.hello.name = r.name; nameDraft = null;
+    toast(r.name ? 'Board named “' + r.name + '”' : 'Board name removed');
+  } catch (e) { toast('Name not changed: ' + e.message, true); }
+  render();
+}
+function namePanel() {
+  if (!state.connected || !hasName()) return null;
+  const hi = state.hello, max = hi.nameLen ?? 20;
+  if (nameDraft && nameDraft.mac !== hi.mac) nameDraft = null;   // typed for another board
+  const btn = h('button', { class: 'small', id: 'nameSet', style: 'margin-left:8px', onclick: () => setBoardName(inp.value) }, 'Set name');
+  const check = () => {
+    const bad = badName(inp.value.trim(), max);
+    inp.classList.toggle('bad', bad);
+    btn.disabled = bad || inp.value.trim() === (hi.name || '');
+  };
+  const inp = h('input', { id: 'boardName', value: nameDraft?.v ?? hi.name ?? '', maxlength: max, placeholder: 'e.g. Chassis - ECU', style: 'width:200px',
+    oninput: () => { nameDraft = { mac: hi.mac, v: inp.value }; check(); },
+    onkeydown: (e) => { if (e.key === 'Enter' && !btn.disabled) setBoardName(inp.value); } });
+  check();
+  return h('div', { class: 'panel', id: 'namePanel' },
+    h('h2', {}, 'This board'),
+    h('div', { class: 'field' }, h('label', {}, 'Name'), h('div', {}, inp, btn)),
+    h('div', { class: 'field' }, h('label', {}, 'Hardware ID'), h('div', { class: 'mono' }, hi.mac || '?')),
+    h('p', { class: 'hint' }, `Tells boards apart when a car has several. Up to ${max} plain characters. “Set name” writes it to the board at once (set it with the engine off: writing flash can pause forwarding for a moment). It is not part of the settings, so loading a settings file, Discard or a factory reset doesn’t change it.`));
 }
 
 function termPanel(m, hw, yesno) {
@@ -2868,6 +3047,7 @@ const HELP = [
 <li><b>Bit rates</b> for each bus (125k / 250k / 500k / 1M). Take effect after Save + restart.</li>
 <li><b>Connectors:</b> normally Bus A is on CAN0 (Port 1) and Bus B on CAN1 (Ports 2–6); swap if the harness is the other way round. Only the physical connector changes. Takes effect after Save + restart.</li>
 <li><b>120 Ω termination</b> (firmware 2.9+; hidden on boards without it): one switch for Port 1 (CAN0) and one for Ports 2–6 (CAN1, one bus). Turn it on only if the board is at a physical end of that bus, which with several branches on ports 2–6 it usually isn’t. Works as soon as you Send, without a restart; Save keeps it. It stays with the connector if you swap the buses. Both are off on factory defaults, and loading a settings file from older firmware sets both off. The terminators open whenever the board is unpowered, restarting or being flashed, and on firmware older than 2.9. The status shows what is commanded: the board can’t measure termination.</li>
+<li><b>This board</b> (firmware 2.10+, while connected): a name to tell boards apart, shown at the top of the page, and the board’s unique hardware ID. “Set name” stores it at once, with no Send or Save; do it with the engine off. An empty name removes it. The name stays with the board: settings files don’t carry it, and a factory reset keeps it.</li>
 <li><b>IDs not in the route table:</b> A → B <i>Drop</i> (whitelist) is what protects the ECU from the chassis bus. B → A <i>Pass</i> keeps every chassis-side device that listens to the ECU working.</li>
 <li><b>Hardware filter on Bus A:</b> the CAN controller rejects chassis-side frames the isolator has no use for, so they cost no CPU. Worked out from the routes automatically. It is off when A → B passes unrouted IDs or when anything needed from Bus A is 29-bit (in this mode the hardware rejects every 29-bit frame), and opens while the sniffer or monitor captures Bus A.</li>
 <li><b>TX max age:</b> a frame that can’t be sent within this time is discarded instead of sent late. Keep it a little above your slowest important period.</li>
@@ -2946,6 +3126,24 @@ const HELP = [
 <li>Where two signals cover the same bits, the one written later wins, as it does in the frame. ID ranges are left out (a DBC lists single IDs). It describes the settings in this page, including unsent edits.</li>
 </ul>` },
 
+  { id: 'bluetooth', group: 'How to', title: 'Monitoring over Bluetooth (firmware 2.11+)', html: `
+<p>Watch the board without a cable. <b>Over Bluetooth the board can only be watched.</b> Changing settings, sending frames, replay and firmware always need USB, and the board itself refuses them over Bluetooth, whatever program asks.</p>
+<h4>Turn it on</h4>
+<ol><li>Connect by USB, with the engine off: writing flash can pause forwarding for a moment.</li><li>Open <b>Bus settings → Bluetooth monitoring</b>, type a 6-digit PIN, click <b>Set PIN and turn on</b>, then <b>Restart now</b>.</li></ol>
+<p>Bluetooth is off until a PIN is set, and <b>Turn Bluetooth off</b> (then a restart) switches the radio off again. The PIN stays with the board: settings files don’t carry it, a factory reset keeps it, and it can’t be read back. Changing it forgets every paired computer; remove the board from the computer’s Bluetooth settings before pairing again.</p>
+<h4>Connect</h4>
+<ol><li>Disconnect USB in the page if it’s connected, and wait a few seconds.</li><li>Click <b>Bluetooth…</b> and choose the board (its name, or “CAN Isolator”, and the last four characters of its hardware ID).</li><li>The first time, the computer asks for the PIN. After that it connects without asking.</li></ol>
+<p>Use Chrome or Edge. Tested so far with Chrome on a Mac; Windows and Android should work but are untested. iPhone and iPad browsers can’t use Bluetooth this way.</p>
+<h4>What works</h4>
+<ul><li><b>Live over Bluetooth:</b> Status (with event history), ID sniffer, Frame monitor, Graph, DBC files.</li><li><b>View only:</b> Routes, Transforms, Generated frames, Bus settings.</li><li><b>USB only</b> (🔒): Record &amp; replay, Send test frames, firmware updates, and every change to the board.</li></ul>
+<p>The monitor carries about 480 frames a second. Filter to the IDs you need; on a busy bus the rest are counted as lost.</p>
+<h4>USB comes first</h4>
+<p>While USB is in use, Bluetooth stays connected but pauses: an amber bar says <b>Paused</b> and the old data is dimmed. It continues by itself a few seconds after USB is disconnected.</p>
+<h4>Wrong PIN</h4>
+<p>Five wrong PINs stop all new pairing until the board restarts. Computers that are already paired keep working.</p>
+<h4>Range</h4>
+<p>Gateway7 has no antenna of its own: connect a 2.4 GHz antenna, and mount it outside a metal enclosure. Without one the range is a few centimetres.</p>` },
+
   { id: 'bits', group: 'Reference', title: 'Bit numbering (Motorola and Intel)', html: `
 <p>All bit positions follow DBC files: <b>bit = byte × 8 + bit-in-byte</b>, where bit 0 of a byte is its least significant bit. Byte 0 is the first data byte (“byte 1” in many documents).</p>
 <div class="help-bits">
@@ -3008,7 +3206,9 @@ const HELP = [
 <ul><li>ID sniffer: is it received at all, and what does the Route column say? <i>Default: drop</i> means no route; a row number means that row decided.</li><li>An earlier row may cover it (look for “never used” warnings), or the ID type (11/29-bit) or direction may not match.</li><li>A transform condition may be dropping it: test it with Try it.</li><li>Frame monitor with A TX / B TX shows exactly what the isolator sends.</li></ul>
 <h4>A generated frame isn’t sent</h4>
 <ul><li>Status → Generated frames: a rising <i>No source</i> means a source frame is missing or older than its stale time (e.g. the ECU is off), or shorter than the bits read.</li><li>Check the frame is <b>On</b> and the source bus and ID are right.</li></ul>
-<h4>The monitor reports lost frames</h4><p>USB can’t carry a whole busy bus; add narrower filters.</p>
+<h4>The monitor reports lost frames</h4><p>USB can’t carry a whole busy bus, and Bluetooth only about 480 frames a second; add narrower filters.</p>
+<h4>The board isn’t in the Bluetooth list, or won’t connect</h4>
+<ul><li>Bluetooth is off until a PIN is set and the board restarted: check <b>Bus settings → Bluetooth monitoring</b> over USB.</li><li>Check the antenna. A loose one makes the board disappear.</li><li>Only one computer can be connected at a time, and USB comes first: disconnect USB in the page and wait a few seconds.</li><li>If the PIN was changed, remove the board in the computer’s Bluetooth settings and pair again.</li><li>If Bus settings says <i>Locked</i>, restart the board.</li></ul>
 <h4>A replay shows Late or Pauses</h4><p>The page couldn’t stream frames fast enough: keep this tab in front (browsers slow down background tabs), close the sniffer and monitor while replaying, or lower the speed.</p>
 <h4>Bus load is high</h4><p>Above about 70 % frames start to queue. Look for chatty IDs in the sniffer and slow them with Min ms on their routes; check that A → B isn’t forwarding unrouted IDs (Bus settings).</p>
 <h4>An update failed or rolled back</h4><p>The board keeps running its previous firmware. Check the file is the app image (<code>CanIsolatorC6-x.y.z.bin</code>, not a merged/full-flash image), and that the cable stayed connected.</p>
@@ -4354,6 +4554,7 @@ async function importFile(file) {
 // Wiring
 // ===========================================================================
 $('#numFmt').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setNumFmt(b.dataset.f); });
+$('#btnBle').addEventListener('click', connectBle);
 $('#btnConnect').addEventListener('click', () => state.connected ? disconnect() : connect());
 $('#tabs').addEventListener('click', (e) => {
   const t = e.target.closest('button'); if (!t) return;

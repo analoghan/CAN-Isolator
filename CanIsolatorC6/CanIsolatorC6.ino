@@ -137,11 +137,13 @@
 #include "GenEngine.h"   // generated-frame bit math (unit-tested on a PC)
 #include "esp_ota_ops.h"
 #include "esp_efuse.h"
+#include "esp_mac.h"
+#include "esp32-hal-rmt.h"
 #include "driver/gpio.h"
 #include "nvs_flash.h"
 #include "mbedtls/base64.h"
 
-#define FW_VERSION_STR "2.9.0"
+#define FW_VERSION_STR "2.11.0"
 static const char    *FW_NAME       = "CanIsolatorC6";
 static const char    *FW_VERSION    = FW_VERSION_STR;
 // Marker the config tool looks for in a .bin before updating, so it can show
@@ -175,6 +177,9 @@ struct CAN_message_t {
 static const uint32_t WATCHDOG_TIMEOUT_MS = 1000;
 // Priority of the CAN task (Arduino's loop task is 1). See canTask().
 static const UBaseType_t CAN_TASK_PRIORITY = 5;
+// With Bluetooth on: above the Bluetooth controller's task (23), or connecting
+// and disconnecting holds up forwarding (3.4 ms measured).
+static const UBaseType_t CAN_TASK_PRIORITY_BLE = 24;
 
 // Gateway7 pin map, indexed by connector (CAN0, CAN1).
 static const gpio_num_t CH_TX[2]   = { GPIO_NUM_17, GPIO_NUM_19 };
@@ -811,7 +816,9 @@ static void monRecord(uint8_t whereBit, const CAN_message_t &m, uint32_t t100us)
 
 // Each queued frame carries the low 16 bits of millis() from when it was
 // queued, in its 'timestamp' field.
-static void drainTx(uint8_t bus) {
+// HOT: the per-frame path runs from RAM, so flash cache misses can't slow it.
+#define HOT IRAM_ATTR __attribute__((noinline))
+static HOT void drainTx(uint8_t bus) {
   if (!canOk[bus]) return;
   const uint16_t now16 = (uint16_t)millis();
   const CAN_message_t *m;
@@ -846,7 +853,7 @@ static void drainTx(uint8_t bus) {
   }
 }
 
-static bool queueTx(uint8_t dstBus, const CAN_message_t &m) {
+static HOT bool queueTx(uint8_t dstBus, const CAN_message_t &m) {
   CAN_message_t q = m;
   q.timestamp = (uint16_t)millis();
   if (txRing[dstBus].push(q)) return true;
@@ -859,7 +866,7 @@ static bool queueTx(uint8_t dstBus, const CAN_message_t &m) {
 // ---------------------------------------------------------------------------
 static inline bool isRange(const RouteCfg &r) { return r.idLast != 0 && r.idLast != r.idFirst; }
 
-static int findRouteSlow(uint32_t id, bool ext, uint8_t dirBit) {
+static HOT int findRouteSlow(uint32_t id, bool ext, uint8_t dirBit) {
   for (uint16_t i = 0; i < cfg.numRoutes; i++) {
     const RouteCfg &r = cfg.routes[i];
     if (!(r.dir & dirBit)) continue;
@@ -903,7 +910,7 @@ static inline bool sameFrame(const CAN_message_t &a, const CAN_message_t &b) {
 }
 
 // Rate-limit / on-change gate for single-ID routes.
-static void offerRateLimited(uint16_t ri, uint8_t src, const CAN_message_t &out, uint32_t now) {
+static HOT void offerRateLimited(uint16_t ri, uint8_t src, const CAN_message_t &out, uint32_t now) {
   const RouteCfg &r  = cfg.routes[ri];
   RouteState     &st = routeState[ri][src];
   const uint8_t dst = src ^ 1;
@@ -935,7 +942,7 @@ static void offerRateLimited(uint16_t ri, uint8_t src, const CAN_message_t &out,
 }
 
 // Release rate-limited frames whose interval has elapsed.
-static void flushPending(uint32_t now) {
+static HOT void flushPending(uint32_t now) {
   for (uint16_t ri = 0; ri < cfg.numRoutes; ri++) {
     for (uint8_t src = 0; src < 2; src++) {
       RouteState &st = routeState[ri][src];
@@ -983,7 +990,7 @@ static bool buildGenerated(uint8_t i, uint8_t out[8], uint32_t counters[MAX_GEN_
   });
 }
 
-static void runGenerators(uint32_t now) {
+static HOT void runGenerators(uint32_t now) {
   for (uint8_t i = 0; i < cfg.numGen; i++) {
     if (!genEnabled(i)) continue;
     const GenCfg &g = cfg.gens[i];
@@ -1150,7 +1157,7 @@ static bool runCustomXf(uint8_t xi, CAN_message_t &out, const CAN_message_t &rx)
 // ---------------------------------------------------------------------------
 // Frame handling
 // ---------------------------------------------------------------------------
-static void handleFrame(uint8_t src, const CAN_message_t &rxRaw, uint32_t now) {
+static HOT void handleFrame(uint8_t src, const CAN_message_t &rxRaw, uint32_t now) {
   // The ISR copies all 8 data bytes whatever the frame's length (DLC). Bytes
   // past the DLC can be leftovers from an earlier frame: zero them, so a
   // short frame can never leak junk into a merged frame or the on-change
@@ -1362,10 +1369,33 @@ static inline void watchdogFeed() {}
 // ---------------------------------------------------------------------------
 static bool ledOverride = false;   // factory-reset flash owns the LED
 
+// The CAN task only says which colour it wants; Arduino's loop task writes it.
+// The LED library waits for a "done" signal that passes through a priority 1
+// task and sometimes never arrives. With rgbLedWrite() in the CAN task (up to
+// 2.10.0) that wait had no limit: the CAN task hung and the watchdog restarted
+// the board.
+static volatile uint32_t ledWant = 0;
+static volatile uint32_t ledLost = 0;      // LED writes whose "done" signal never came
+
+static void ledService() {                 // loop task only
+  static uint32_t shown = 0xFFFFFFFF;
+  const uint32_t rgb = ledWant;
+  if (rgb == shown) return;
+  if (!rmtInit(PIN_LED, RMT_TX_MODE, RMT_MEM_NUM_BLOCKS_1, 10000000)) return;
+  static rmt_data_t d[24];
+  const uint32_t grb = ((rgb & 0x00FF00) << 8) | ((rgb & 0xFF0000) >> 8) | (rgb & 0xFF);
+  for (uint8_t i = 0; i < 24; i++) {
+    const bool one = grb & (0x800000UL >> i);
+    d[i].level0 = 1; d[i].duration0 = one ? 8 : 4;
+    d[i].level1 = 0; d[i].duration1 = one ? 4 : 8;
+  }
+  if (rmtWrite(PIN_LED, d, 24, 100)) shown = rgb;
+  else { ledLost = ledLost + 1; rmtDeinit(PIN_LED); shown = 0xFFFFFFFF; }   // start over on the next pass
+}
+
 static void updateLed(uint32_t now) {
   static uint32_t last = 0, prevRx[2] = { 0, 0 };
-  static uint32_t shown = 0xFFFFFFFF;
-  if (ledOverride) { shown = 0xFFFFFFFF; return; }
+  if (ledOverride) return;
   if (now - last < 500) return;
   last = now;
   bool trafficA = stats[BUS_A].rx != prevRx[BUS_A];
@@ -1378,10 +1408,7 @@ static void updateLed(uint32_t now) {
   busTrouble[BUS_B] = false;
   uint32_t rgb = (!canOk[0] || !canOk[1]) ? 0x400040
                : trouble ? 0x200000 : (trafficA && trafficB) ? 0x002000 : (trafficA || trafficB) ? 0x000020 : 0;
-  if (rgb != shown) {            // the LED write takes ~30 us, so only on change
-    shown = rgb;
-    rgbLedWrite(PIN_LED, (rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
-  }
+  ledWant = rgb;
 }
 
 // ---------------------------------------------------------------------------
@@ -1769,6 +1796,67 @@ static bool eraseSaved() {
   return ok;
 }
 
+// Board name: says which board this is when a car has several. Kept apart from
+// the settings, so restoring a backup, 'erase' and the BOOT-button reset leave
+// it alone.
+static const char   *NAME_NS = "board", *NAME_KEY = "name";
+static const uint8_t BOARD_NAME_LEN = 21;      // including the terminating 0
+static char boardName[BOARD_NAME_LEN] = "";
+static char boardMac[13] = "";                 // factory MAC, 12 hex digits: unique per board
+
+// Printable ASCII without quote or backslash (it goes into JSON as is), no
+// leading or trailing spaces. False if 'src' isn't that or is too long.
+static bool cleanBoardName(char *dst, const char *src) {
+  while (*src == ' ') src++;
+  size_t n = strlen(src);
+  while (n && src[n - 1] == ' ') n--;
+  if (n >= BOARD_NAME_LEN) return false;
+  for (size_t i = 0; i < n; i++)
+    if (src[i] < 0x20 || src[i] > 0x7E || src[i] == '"' || src[i] == '\\') return false;
+  memcpy(dst, src, n);
+  dst[n] = 0;
+  return true;
+}
+
+// Bluetooth PIN: 0 = Bluetooth off, otherwise 1000000 + the 6 digits. Set over
+// USB only and never sent back. 'bpin' is the PIN the pairings were made under.
+static uint32_t blePin = 0, blePinRun = 0;      // stored; the one in use since boot
+static bool     blePinNew = false;              // pairings were made under another PIN
+
+static void boardNameInit() {
+  uint8_t mac[6] = { 0 };
+  esp_efuse_mac_get_default(mac);
+  snprintf(boardMac, sizeof(boardMac), "%02X%02X%02X%02X%02X%02X", mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+  Preferences p;
+  if (!(cfgPartOk ? p.begin(NAME_NS, true, CFG_PART) : p.begin(NAME_NS, true))) return;   // never named
+  char v[64] = "";
+  if (p.isKey(NAME_KEY) && p.getString(NAME_KEY, v, sizeof(v)) && !cleanBoardName(boardName, v)) boardName[0] = 0;
+  blePin = p.getULong("pin", 0);
+  if (blePin < 1000000 || blePin > 1999999) blePin = 0;
+  blePinNew = p.getULong("bpin", 0) != blePin;
+  blePinRun = blePin;
+  p.end();
+}
+
+static bool putBoardULong(const char *key, uint32_t v) {
+  Preferences p;
+  if (!(cfgPartOk ? p.begin(NAME_NS, false, CFG_PART) : p.begin(NAME_NS, false))) return false;
+  const bool ok = p.putULong(key, v) == 4;
+  p.end();
+  return ok;
+}
+
+// Empty = remove the name.
+static bool saveBoardName(const char *name) {
+  if (!strcmp(name, boardName)) return true;   // nothing to write
+  Preferences p;
+  if (!(cfgPartOk ? p.begin(NAME_NS, false, CFG_PART) : p.begin(NAME_NS, false))) return false;
+  bool ok = *name ? p.putString(NAME_KEY, name) == strlen(name) : (!p.isKey(NAME_KEY) || p.remove(NAME_KEY));
+  p.end();
+  if (ok) strlcpy(boardName, name, sizeof(boardName));
+  return ok;
+}
+
 // ---------------------------------------------------------------------------
 // USB link: non-blocking output queue
 // ---------------------------------------------------------------------------
@@ -1789,8 +1877,28 @@ static void outEnqueue(const char *s, size_t n) {
   outHead += n;
 }
 
+#include "BleLink.h"
+static bool hostIsBle = false;              // replies go to Bluetooth instead of USB
+
+// Who gets the replies. A half-sent reply is dropped, never continued elsewhere.
+static void hostSwitch(bool ble) {
+  if (hostIsBle == ble) return;
+  hostIsBle = ble;
+  outTail = outHead;
+}
+
 static void outPump() {
+  if (hostIsBle && !bleReady()) hostSwitch(false);
   if (outHead == outTail) return;
+  if (hostIsBle) {
+    size_t room = xStreamBufferSpacesAvailable(bleOut);
+    uint32_t at = outTail % sizeof(outQ), k = outHead - outTail;
+    if (k > sizeof(outQ) - at) k = sizeof(outQ) - at;
+    if (k > room) k = room;
+    if (k > 512) k = 512;
+    if (k) outTail += xStreamBufferSend(bleOut, &outQ[at], k, 0);
+    return;
+  }
   int room = Serial.availableForWrite();
   if (room <= 0) return;
   uint32_t pos = outTail % sizeof(outQ);
@@ -1862,6 +1970,22 @@ static const char *resetReasonName() {
   }
 }
 
+// Forwards CAN in the middle of building a long reply. Formatting a full
+// settings reply takes about 15 ms. Only called from the read-only replies
+// below, between records, so nothing they read is half changed.
+static uint32_t routeFrames(uint32_t now);
+static void canBreath() {
+  static uint32_t last = 0;
+  if (micros() - last < 100 || rpInjecting) return;
+  const uint32_t now = millis();
+  watchdogFeed();
+  routeFrames(now);
+  runGenerators(now);
+  drainTx(BUS_A);
+  drainTx(BUS_B);
+  last = micros();
+}
+
 static void sendHello() {
   lbStart();
   lbf("{\"t\":\"hello\",\"fw\":\"%s\",\"ver\":\"%s\",\"proto\":%u,\"maxRoutes\":%u,\"maxBtn\":%u,\"noteLen\":%u,",
@@ -1873,15 +1997,23 @@ static void sendHello() {
   lbf("],\"maxGen\":%u,\"maxGenSig\":%u,\"genNameLen\":%u,\"maxXf\":%u,\"maxXfOps\":%u,\"xfCustom\":%u",
       MAX_GEN, MAX_GEN_SIG, GEN_NAME_LEN - 1, MAX_XF, MAX_XF_OPS, XF_CUSTOM);
   {
-    const esp_partition_t *run = esp_ota_get_running_partition();
-    const esp_partition_t *nxt = esp_ota_get_next_update_partition(nullptr);
-    const esp_partition_t *last = esp_ota_get_last_invalid_partition();
+    // Read once (first in setup): these read the flash, about 1 ms, and can't
+    // change while running.
+    static const esp_partition_t *run = esp_ota_get_running_partition();
+    static const esp_partition_t *nxt = esp_ota_get_next_update_partition(nullptr);
+    static const esp_partition_t *last = esp_ota_get_last_invalid_partition();
+    canBreath();
     lbf(",\"fwTag\":\"%s\",\"slot\":\"%s\",\"otaMax\":%lu,\"pendingVerify\":%u,\"rolledBack\":%u,\"cfgPart\":\"%s\"",
         FW_TAG, run ? run->label : "?", nxt ? (unsigned long)nxt->size : 0UL, fwPendingVerify, last != nullptr,
         cfgPartOk ? CFG_PART : "nvs");
   }
+  canBreath();
   lbf(",\"term\":%u,\"pkg\":%lu", hasTerm, (unsigned long)esp_efuse_get_pkg_ver());   // switchable termination; chip package
-  lbf(",\"reset\":\"%s\",\"canOk\":[%u,%u],\"features\":[\"mon\",\"txp\",\"gen2\",\"ota\",\"xf\",\"rp\",\"ev\",\"load\",\"chg\",\"getsaved\",\"xf2\",\"ck\"],\"monFilters\":%u,\"txpSlots\":%u,\"rpRing\":%u}",
+  lbf(",\"ble\":{\"on\":%u,\"pin\":%u,\"pending\":%u,\"locked\":%u,\"adv\":\"%s\",\"err\":%d,\"via\":%u}",
+      bleOn, blePin != 0, blePin != blePinRun, bleLocked, bleAdvName, bleAdvErr, hostIsBle);
+  lbf(",\"name\":\"%s\",\"nameLen\":%u,\"mac\":\"%s\"", boardName, BOARD_NAME_LEN - 1, boardMac);
+  canBreath();
+  lbf(",\"reset\":\"%s\",\"canOk\":[%u,%u],\"features\":[\"mon\",\"txp\",\"gen2\",\"ota\",\"xf\",\"rp\",\"ev\",\"load\",\"chg\",\"getsaved\",\"xf2\",\"ck\",\"name\",\"ble\"],\"monFilters\":%u,\"txpSlots\":%u,\"rpRing\":%u}",
       resetReasonName(), canOk[0], canOk[1], MON_MAX_FILTERS, TXP_SLOTS, RP_RING);
   lbSend();
 }
@@ -1894,11 +2026,13 @@ static void sendConfig(const Config &c, bool running) {
       c.txMaxAgeMs, c.buttonStaleMs, (unsigned long)c.buttonsId, c.buttonsExt, c.hwFilterA, c.term[0], c.term[1]);
   lbf("\"btn\":[");
   for (uint8_t i = 0; i < c.numButtonMap; i++) {
+    canBreath();
     const ButtonMapCfg &m = c.buttonMap[i];
     lbf("%s[%u,%u,%u,%u]", i ? "," : "", m.src, m.dst, m.mask, m.catchTaps);
   }
   lbf("],\"routes\":[");
   for (uint16_t i = 0; i < c.numRoutes; i++) {
+    canBreath();
     const RouteCfg &r = c.routes[i];
     lbf("%s[%lu,%lu,%u,%u,%u,%u,%u,%u,%u,\"%s\"]", i ? "," : "",
         (unsigned long)r.idFirst, (unsigned long)r.idLast, r.ext, r.dir, r.action, r.xf,
@@ -1909,6 +2043,7 @@ static void sendConfig(const Config &c, bool running) {
     const XfCfg &x = c.xforms[i];
     lbf("%s{\"name\":\"%s\",\"ops\":[", i ? "," : "", x.name);
     for (uint8_t k = 0; k < x.numOps; k++) {
+      canBreath();
       const XfOpCfg &o = x.ops[k];
       // kind srcBus srcId srcExt srcStart srcLen srcOrder srcSigned dstStart dstLen dstOrder dstSigned value factor offset staleMs cmp step flags
       lbf("%s[%u,%u,%lu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%ld,%.9g,%.9g,%u,%u,%u,%u]", k ? "," : "",
@@ -1926,6 +2061,7 @@ static void sendConfig(const Config &c, bool running) {
     lbHex(g.base, 8);
     lbf(",\"sig\":[");
     for (uint8_t k = 0; k < g.numSig; k++) {
+      canBreath();
       const GenSigCfg &f = g.sig[k];
       // kind srcBus srcId srcExt srcStart srcLen srcOrder srcSigned dstStart dstLen dstOrder dstSigned factor offset staleMs step
       lbf("%s[%u,%u,%lu,%u,%u,%u,%u,%u,%u,%u,%u,%u,%.9g,%.9g,%u,%u]", k ? "," : "",
@@ -1934,9 +2070,12 @@ static void sendConfig(const Config &c, bool running) {
     }
     lbf("]}");
   }
+  canBreath();
   if (!running) { lbf("],\"which\":\"saved\"}"); lbSend(); return; }
+  const bool dirty = isDirty();
+  canBreath();
   lbf("],\"which\":\"running\",\"src\":\"%s\",\"saved\":%u,\"dirty\":%u,\"restart\":%u,\"hw\":{\"baud\":[%lu,%lu],\"swap\":%u,\"term\":[%u,%u]}}",
-      CFG_SOURCE_NAMES[cfgSource], haveSaved, isDirty(), needsRestart(),
+      CFG_SOURCE_NAMES[cfgSource], haveSaved, dirty, needsRestart(),
       (unsigned long)hwBaud[0], (unsigned long)hwBaud[1], hwSwap, termOut[0], termOut[1]);
   lbSend();
 }
@@ -1956,14 +2095,16 @@ static void sendStats() {
       (unsigned long)diagPassUs, STEP_NAMES[diagStep], (unsigned long)diagStepUs, (unsigned long)diagRxWaitUs, (unsigned long)diagTxWaitMs,
       diagCmd, (unsigned long)diagCmdUs);
   diagResetPending = true;         // cleared after this command, so it isn't counted in the next window
+  canBreath();
   const uint32_t cpu100 = (uint32_t)(cpu * 100.0f + 0.5f);          // integers only: float printf is slow here
-  lbf("\"up\":%lu,\"cpu\":%lu.%02lu,\"worstUs\":%lu,\"heap\":%lu,\"outDrop\":%lu,\"sniff\":%u,\"bus\":[",
-      (unsigned long)now, (unsigned long)(cpu100 / 100), (unsigned long)(cpu100 % 100), (unsigned long)(worstUs + 0.5f),
+  lbf("\"ledLost\":%lu,\"up\":%lu,\"cpu\":%lu.%02lu,\"worstUs\":%lu,\"heap\":%lu,\"outDrop\":%lu,\"sniff\":%u,\"bus\":[",
+      (unsigned long)ledLost, (unsigned long)now, (unsigned long)(cpu100 / 100), (unsigned long)(cpu100 % 100), (unsigned long)(worstUs + 0.5f),
       (unsigned long)ESP.getFreeHeap(), (unsigned long)outDropped, sniffOn);
   for (uint8_t b = 0; b < 2; b++) {
     twai_node_status_t st = {};
     twai_node_record_t rec = {};
     if (canOk[b]) twai_node_get_info(canNode[b], &st, &rec);
+    canBreath();
     const BusStats &s = stats[b];
     lbf("%s{\"rx\":%lu,\"fwd\":%lu,\"filt\":%lu,\"supp\":%lu,\"tx\":%lu,\"rxOvf\":%lu,\"txOvf\":%lu,"
         "\"stale\":%lu,\"boff\":%lu,\"st\":%u,\"tec\":%u,\"rec\":%u,\"berr\":%lu,\"ch\":%u,\"bits\":%lu,\"pk\":%lu}",
@@ -1975,14 +2116,17 @@ static void sendStats() {
         (unsigned long)(hwBaud[b] ? (uint64_t)loadPeakBits[b] * 10000 / hwBaud[b] : 0));   // peak load, per mille
     loadPeakBits[b] = 0;
   }
+  canBreath();
   lbf("],\"test\":[%lu,%lu],\"txp\":[", (unsigned long)testSent[0], (unsigned long)testSent[1]);
   for (uint8_t i = 0; i < TXP_SLOTS; i++) lbf("%s[%u,%lu]", i ? "," : "", txp[i].on, (unsigned long)txp[i].sent);
+  canBreath();
   lbf("],\"mon\":%u,\"hwf\":{\"why\":%u,\"set\":%u,\"active\":%u,\"pass\":%u,\"need\":%u,\"changes\":%lu,\"pauseUs\":%lu,\"errors\":%lu,"
       "\"f\":[%u,%u,%u,%u]},\"gen\":[",
       monOn, canOk[BUS_A] ? hwfWhy : 6, cfg.hwFilterA, !hwfApplied.acceptAll, hwfWanted.acceptAll ? 2048 : hwfPassKeys, hwfNeedKeys,
       (unsigned long)hwfChanges, (unsigned long)hwfPauseUs, (unsigned long)hwfErrors,
       hwfApplied.code1, hwfApplied.mask1, hwfApplied.code2, hwfApplied.mask2);
   for (uint8_t i = 0; i < cfg.numGen; i++) {
+    canBreath();
     lbf("%s{\"sent\":%lu,\"nosrc\":%lu,\"m1\":%lu,\"vchk\":%lu,\"vfix\":%lu,\"vlive\":%lu,\"ours\":",
         i ? "," : "", (unsigned long)genSent[i], (unsigned long)genNoSource[i], (unsigned long)m1Seen[i],
         (unsigned long)verChecked[i], (unsigned long)verFixedErr[i], (unsigned long)verLiveDiff[i]);
@@ -2004,6 +2148,7 @@ static void sendEvents() {
   lbStr("{\"t\":\"ev\",\"up\":"); lbU(millis()); lbStr(",\"n\":"); lbU(evChanges); lbStr(",\"dropped\":"); lbU(evDropped);
   lbStr(",\"e\":[");
   for (uint8_t k = 0; k < evCount; k++) {
+    if (!(k & 3)) canBreath();
     const EvRec &e = evLog[(evHead + EV_N - evCount + k) % EV_N];
     if (k) lbPut(',');
     lbPut('['); lbU(e.t); lbPut(','); lbU(e.t2); lbPut(','); lbU(e.bus); lbPut(','); lbU(e.kind); lbPut(',');
@@ -2032,6 +2177,7 @@ static void sendSniff() {
     lbStr("{\"t\":\"sniff\",\"b\":"); lbU(b); lbStr(",\"dt\":"); lbU(dt); lbStr(",\"lost\":"); lbU(sniffLost[b]); lbStr(",\"ids\":[");
     bool first = true, more = false;
     for (uint16_t i = 0; i < SNIFF_SLOTS; i++) {
+      if (!(i & 3)) canBreath();
       SniffEntry &e = sniffTab[b][i];
       if (!e.used) continue;
       if (lbRoom() < 100) { more = true; break; }
@@ -2061,6 +2207,8 @@ static void sendSniff() {
 //   stat                       -> {"t":"stat",...}    counters (cumulative), CPU load, bus state
 //   sniff on | off             -> ok                  start (clears) / stop the ID sniffer
 //   sniff                      -> {"t":"sniff","b":0..1,...} x2   (auto-off after 5 s without this)
+//   name [text]                -> ok with the name    board name (none = remove it); saved at once, not part of the settings
+//   blepin <6 digits> | off    -> ok                  Bluetooth PIN (off = no Bluetooth); saved at once, used after a restart
 //   ping                       -> ok                  (flow-control sync during uploads)
 //   tx <bus> <id> <ext> <hex>  -> ok                  send one test frame on bus 0 (A) / 1 (B)
 //   txp <slot> <bus> <ms> <id> <ext> <hex> -> ok      repeat a test frame (slots 0-3)
@@ -2149,6 +2297,7 @@ static void sendMon() {
   bool first = true;
   uint16_t count = 0;
   while (monTail != monHead && count < MON_PER_REPLY && lbRoom() > 80) {
+    if (!(count & 3)) canBreath();
     const MonRec &r = monRing[monTail];
     if (!first) lbPut(',');
     lbPut('['); lbU(r.t); lbPut(','); lbU(r.where); lbPut(','); lbU(r.id); lbPut(','); lbU(r.ext); lbPut(',');
@@ -2451,6 +2600,20 @@ static void handleCommand(char *line) {
   }
   else if (!strcmp(cmd, "stat"))  sendStats();
   else if (!strcmp(cmd, "ping"))  replyOk("ping");
+  else if (!strcmp(cmd, "name")) {               // name <text> | name (removes it). Saved at once.
+    char nm[BOARD_NAME_LEN];
+    if (!cleanBoardName(nm, p)) replyErr("name", "name: up to 20 plain letters, digits and symbols (no quotes or backslash)");
+    else if (!saveBoardName(nm)) replyErr("name", "flash write failed");
+    else { lbStart(); lbf("{\"t\":\"ok\",\"re\":\"name\",\"name\":\"%s\"}", boardName); lbSend(); }
+  }
+  else if (!strcmp(cmd, "blepin")) {             // blepin <6 digits> | blepin off. Saved at once, used after a restart.
+    uint32_t v = 0; bool bad = strlen(p) != 6;
+    for (const char *q = p; *q && !bad; q++) { if (*q < '0' || *q > '9') bad = true; else v = v * 10 + (*q - '0'); }
+    if (!strcmp(p, "off")) { bad = false; v = 0; } else v += 1000000;
+    if (bad) replyErr("blepin", "blepin: 6 digits, or off");
+    else if (blePin != v && !putBoardULong("pin", v)) replyErr("blepin", "flash write failed");
+    else { blePin = v; lbStart(); lbf("{\"t\":\"ok\",\"re\":\"blepin\",\"pin\":%u,\"pending\":%u}", v != 0, blePin != blePinRun); lbSend(); }
+  }
   else if (!strcmp(cmd, "ota"))   cmdOta(p);
   else if (!strcmp(cmd, "tx")) {
     uint32_t bus; CAN_message_t m;
@@ -2548,6 +2711,43 @@ static bool    inTooLong = false;
 // in one loop pass, so CAN routing always runs between two slow commands.
 static const uint32_t HOST_BUDGET_US = 300;
 
+// Bluetooth lines: monitoring only, and only while USB isn't using the board.
+// They don't count as a sign of life for test frames or replay.
+static void pollBle() {
+  if (!bleOn) return;
+  static char     line[160];
+  static uint16_t n = 0;
+  static bool     over = false;
+  static uint32_t gen = 0;
+  uint8_t c;
+  if (gen != bleGen || !bleReady()) { gen = bleGen; n = 0; over = false; if (!bleReady()) { while (xStreamBufferReceive(bleIn, &c, 1, 0) == 1) {} return; } }
+  const uint32_t t0 = micros();
+  for (uint16_t i = 0; i < 256 && xStreamBufferReceive(bleIn, &c, 1, 0) == 1; i++) {
+    if (c == '\r') continue;
+    if (c != '\n') { if (n < sizeof(line) - 1) line[n++] = (char)c; else over = true; continue; }
+    line[n] = 0;
+    const bool bad = over;
+    n = 0; over = false;
+    char cmd[12]; uint8_t k = 0;
+    while (k < sizeof(cmd) - 1 && line[k] && line[k] != ' ') { const char x = line[k]; cmd[k++] = (x > 0x20 && x < 0x7F && x != '"' && x != '\\') ? x : '?'; }
+    cmd[k] = 0;
+    if (!k) continue;
+    const char *why = bad ? "line too long" : !bleAllowed(cmd) ? "not available over Bluetooth: use USB"
+                    : (otaPart || stagingOpen || rpOn) ? "the board is busy with USB" : nullptr;
+    if (!why && !BLE_BENCH && !hostIsBle && lastHostMs && millis() - lastHostMs < 3000) why = "the board is in use over USB";
+    if (why && !hostIsBle) {                       // answer without touching USB's replies
+      char m[128];
+      int k2 = snprintf(m, sizeof(m), "\n{\"t\":\"err\",\"re\":\"%s\",\"msg\":\"%s\"}\n", cmd, why);
+      if (k2 > 0 && xStreamBufferSpacesAvailable(bleOut) >= (size_t)k2) xStreamBufferSend(bleOut, m, k2, 0);
+      continue;
+    }
+    if (why) { replyErr(cmd, why); continue; }
+    if (!hostIsBle) { xStreamBufferSend(bleOut, "\n", 1, 0); hostSwitch(true); }
+    handleCommand(line);
+    if (micros() - t0 > HOST_BUDGET_US) break;
+  }
+}
+
 static void pollHost() {
   const uint32_t budgetT0 = micros();
   for (uint16_t n = 0; n < 1024 && Serial.available() > 0; n++) {
@@ -2557,6 +2757,7 @@ static void pollHost() {
     if (c == '\n') {
       if (inTooLong) { if (stagingOpen) stageError("line too long"); else replyErr("?", "line too long"); }
       else {
+        if (inLen) hostSwitch(false);              // a USB line takes the board over
         inLine[inLen] = 0; lastHostMs = millis();
         char name[12]; uint8_t k = 0;
         while (k < sizeof(name) - 1 && inLine[k] && inLine[k] != ' ') { name[k] = inLine[k]; k++; }
@@ -2728,7 +2929,7 @@ static void checkFactoryReset(uint32_t now) {
     else if (now - pressedSince >= FACTORY_RESET_HOLD_MS) {
       ledOverride = true;
       for (uint8_t i = 0; i < 6; i++) {             // flash white
-        rgbLedWrite(PIN_LED, (i & 1) ? 0 : 0x30, (i & 1) ? 0 : 0x30, (i & 1) ? 0 : 0x30);
+        ledWant = (i & 1) ? 0 : 0x303030;
         uint32_t t0 = millis();
         while (millis() - t0 < 150) { watchdogFeed(); delay(5); }
       }
@@ -2779,6 +2980,7 @@ void setup() {
   loadDefaults(staging);
   defaultsCrc = cfgCrc(staging);
   cfgPartInit();
+  boardNameInit();
   bool existed;
   bool fromLegacy = false;
   if (cfgPartOk && !loadSaved(staging, existed) && !existed) {
@@ -2824,14 +3026,17 @@ void setup() {
   Serial.setTxTimeoutMs(0);
 
   evAdd(0, EV_START, 0, 0, millis());
-  xTaskCreate(canTask, "can", 8192, nullptr, CAN_TASK_PRIORITY, &loopTaskHandle);
+  sendHello(); outTail = outHead;                 // fills its cached values; not sent
+  const bool ble = blePinRun || BLE_BENCH;
+  xTaskCreate(canTask, "can", 8192, nullptr, ble ? CAN_TASK_PRIORITY_BLE : CAN_TASK_PRIORITY, &loopTaskHandle);
+  if (ble && bleBegin(blePinRun - 1000000, blePinNew, boardName, boardMac) && blePinNew) putBoardULong("bpin", blePinRun);
 }
 
 // ---------------------------------------------------------------------------
 // loop()
 // ---------------------------------------------------------------------------
 // Returns the number of frames routed.
-static uint32_t routeFrames(uint32_t now) {
+static HOT uint32_t routeFrames(uint32_t now) {
   CAN_message_t m;
   uint32_t frames = 0;
   // Alternate between the buses so a flood on one side can't starve the other.
@@ -2867,7 +3072,9 @@ static void canTask(void *) {
 }
 
 void loop() {
-  vTaskDelay(portMAX_DELAY);       // nothing to do here: see canTask()
+  ledService();                    // small background jobs only: the CAN work is in canTask()
+  bleService();
+  vTaskDelay(pdMS_TO_TICKS(20));
 }
 
 static void canLoopOnce() {
@@ -2877,24 +3084,37 @@ static void canLoopOnce() {
   passT0 = stepT0 = micros(); stepWorst = 0;
 
   uint32_t frames = routeFrames(now);  stepDone(0);
-  flushPending(now);                   stepDone(1);
-  runGenerators(now);                  stepDone(2);
-  runTestFrames(now);
+  // The rest of the millisecond work runs once per millisecond, not on every
+  // pass: there are thousands of passes a second on a busy bus, and scanning
+  // 128 routes on each took all the CPU time (Bluetooth then lost its link).
+  static uint32_t lastTick = 0;
+  const bool tick = now != lastTick;
+  lastTick = now;
+  if (tick) {
+    flushPending(now);                 stepDone(1);
+    runGenerators(now);                stepDone(2);
+    runTestFrames(now);
+  }
   rpService(now);                      stepDone(3);
   drainTx(BUS_A);                      stepDone(4);
   drainTx(BUS_B);                      stepDone(5);
-  checkBusHealth(now);                 stepDone(6);
-  updateLed(now);                      stepDone(7);
+  if (tick) {
+    checkBusHealth(now);               stepDone(6);
+    updateLed(now);                    stepDone(7);
+  }
 
   // Count the whole pass (routing + TX + health) only when it did real
   // work. Idle time isn't load. ISR time isn't included.
   if (frames) profBusyCycles += esp_cpu_get_cycle_count() - passStart;
 
-  pollHost();                          stepDone(8);
-  outPump();                           stepDone(9);
-  updateHwFilter();                    stepDone(10);
-  otaService(now);                     stepDone(11);
-  checkFactoryReset(now);              stepDone(12);
+  if (tick) {
+    pollHost();
+    pollBle();                         stepDone(8);
+    outPump();                         stepDone(9);
+    updateHwFilter();                  stepDone(10);
+    otaService(now);                   stepDone(11);
+    checkFactoryReset(now);            stepDone(12);
+  }
   uint32_t pass = micros() - passT0;
   if (diagResetPending) { diagResetPending = false; diagPassUs = diagStepUs = diagRxWaitUs = diagTxWaitMs = 0; pass = 0; }
   if (pass > diagPassUs) { diagPassUs = pass; diagStep = stepWorstId; diagStepUs = stepWorst; }
