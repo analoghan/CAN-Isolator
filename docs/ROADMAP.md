@@ -14,7 +14,7 @@ Use the config tool from a laptop (or Android phone) over Bluetooth instead of t
 - **Poor fit (keep on USB):** recording a whole busy bus, replay, and firmware updates. Bluetooth carries roughly a tenth of what USB does.
 - **Security:** read-only by default. Changing settings over Bluetooth would require pairing with a PIN set over USB, and there would be a setting to turn Bluetooth off entirely.
 - **To check first:**
-  - **Antenna.** The board's ESP32-C6-WROOM-**1U** has no built-in antenna, only a connector for an external 2.4 GHz one. Without an antenna the range is a few centimetres. In a metal enclosure the antenna must be outside it.
+  - **Antenna.** Gateway7's ESP32-C6-MINI-**1U** has no built-in antenna, only a connector for an external 2.4 GHz one. Without an antenna the range is a few centimetres. In a metal enclosure the antenna must be outside it.
   - **Forwarding speed.** The C6 has one processor core shared between the Bluetooth stack and CAN forwarding. Measure latency with Bluetooth connected and busy. The bar is the same as for USB: typically 0.1–0.2 ms, and no frame over 2 ms.
   - **Size.** The Bluetooth stack adds about 100 KB of firmware and 30–50 KB of RAM. Both fit within current headroom.
 - **Effort:** medium to large.

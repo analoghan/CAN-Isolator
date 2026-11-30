@@ -479,7 +479,7 @@ const state = {
 const MON_KEEP = 100000;          // frames kept in the page for the log and the analyzer
 const WHERE = { 1: 'A RX', 2: 'B RX', 4: 'A TX', 8: 'B TX' };
 
-// Switchable 120 ohm termination (DTM4 CAN Gateway rev C). Stored per physical connector.
+// Switchable 120 ohm termination (Gateway7). Stored per physical connector.
 const hasTerm = () => !!state.hello?.term;
 const TERM_NAME = ['Port 1 (CAN0)', 'Ports 2–6 (CAN1)'];
 
@@ -867,7 +867,7 @@ function emptyView() {
     h('p', { class: 'lead' }, 'Set up routes, transforms and generated frames, and watch both CAN buses live.'),
     h('div', { class: 'diagram', 'aria-hidden': 'true' },
       h('div', { class: 'node a' }, 'Bus A', h('small', {}, 'chassis side')), h('span', { class: 'arrow' }, '⇄'),
-      h('div', { class: 'node iso' }, 'Isolator', h('small', {}, 'ESP32-C6 · USB-C')), h('span', { class: 'arrow' }, '⇄'),
+      h('div', { class: 'node iso' }, 'Isolator', h('small', {}, 'Gateway7 · USB-C')), h('span', { class: 'arrow' }, '⇄'),
       h('div', { class: 'node b' }, 'Bus B', h('small', {}, 'standalone ECU'))),
     h('div', { class: 'steps' },
       h('div', { class: 'step' }, h('b', {}, h('span', { class: 'num' }, '1'), 'Plug in'), 'Connect the isolator to this computer with a USB-C data cable.'),
@@ -896,7 +896,7 @@ function statusView() {
       h('div', { style: 'display:flex;align-items:center;gap:10px' },
         h('h2', { style: 'margin:0' }, h('span', { class: 'busdot ' + (i ? 'b' : 'a') }), BUS_NAME[i]),
         h('span', { class: 'badge ' + cls }, st),
-        h('span', { class: 'muted', style: 'font-size:12.5px' }, `CAN${b.ch} connector · ${(state.board?.hw.baud[i] / 1000) || '?'} kbit/s` + (state.board?.hw.term && hasTerm() ? ` · 120 Ω commanded ${yn(state.board.hw.term[b.ch])}` : ''))),
+        h('span', { class: 'muted', style: 'font-size:12.5px' }, `${hasTerm() ? TERM_NAME[b.ch] : `CAN${b.ch} connector`} · ${(state.board?.hw.baud[i] / 1000) || '?'} kbit/s` + (state.board?.hw.term && hasTerm() ? ` · 120 Ω commanded ${yn(state.board.hw.term[b.ch])}` : ''))),
       h('div', { class: 'kv' },
         kv('Received /s', fmtRate(rr.rx)), kv(`Forwarded → ${other} /s`, fmtRate(rr.fwd)),
         kv('Filtered /s', fmtRate(rr.filt)), kv('Rate-limited /s', fmtRate(rr.supp)),
@@ -1129,7 +1129,7 @@ function settingsView() {
       h('div', { class: 'field' }, h('label', {}, 'Bus A (chassis side) bit rate'), h('div', {}, baudSel(0), restart(hw && m.baud[0] !== hw.baud[0]))),
       h('div', { class: 'field' }, h('label', {}, 'Bus B (standalone ECU) bit rate'), h('div', {}, baudSel(1), restart(hw && m.baud[1] !== hw.baud[1]))),
       h('div', { class: 'field' }, h('label', {}, 'Connectors'),
-        h('div', {}, yesno(m.swap, v => m.swap = v, 'Swapped: Bus A on CAN1, Bus B on CAN0', 'Normal: Bus A on CAN0, Bus B on CAN1'), restart(hw && m.swap !== hw.swap)),
+        h('div', {}, yesno(m.swap, v => m.swap = v, 'Swapped: Bus A on Ports 2–6 (CAN1), Bus B on Port 1 (CAN0)', 'Normal: Bus A on Port 1 (CAN0), Bus B on Ports 2–6 (CAN1)'), restart(hw && m.swap !== hw.swap)),
         h('p', { class: 'hint' }, 'Only the physical connector changes; A is always the chassis side and B the ECU.'))),
     termPanel(m, hw, yesno),
     h('div', { class: 'panel' },
@@ -1154,7 +1154,7 @@ function settingsView() {
       h('p', { class: 'hint', style: 'margin:0' },
         '“Send to board” runs the settings immediately but only in memory; a power cycle goes back to the saved settings, so you can test safely. ',
         '“Save to board” writes flash, which pauses CAN reception for a moment: save with the engine off. ',
-        'No computer? Hold the BOOT button for 3 seconds while the isolator is running to erase the saved settings and restart on the factory defaults (the LED flashes white). Don’t hold BOOT while powering up: that starts the flashing mode instead.')));
+        'No computer? Open the housing and hold the BOOT button for 3 seconds while the isolator is running to erase the saved settings and restart on the factory defaults (the LED flashes white). Don’t hold BOOT while powering up: that starts the flashing mode instead.')));
 }
 
 function termPanel(m, hw, yesno) {
@@ -1163,7 +1163,7 @@ function termPanel(m, hw, yesno) {
   const swap = hw ? hw.swap : m.swap;                // what is running now, not a pending swap
   return h('div', { class: 'panel', id: 'termPanel' },
     h('h2', {}, '120 Ω termination'),
-    state.hello ? null : h('p', { class: 'hint' }, 'Only for boards with switchable termination (DTM4 CAN Gateway rev C). Ignored by other boards.'),
+    state.hello ? null : h('p', { class: 'hint' }, 'Boards without switchable termination ignore this.'),
     TERM_NAME.map((n, ch) => h('div', { class: 'field' }, h('label', {}, n),
       h('div', {}, yesno(m.term[ch] ? 1 : 0, v => m.term[ch] = v, 'On', 'Off'),
         h('span', { class: 'muted', style: 'margin-left:8px' }, `now ${BUS_NAME[ch ^ swap]}` + (hw?.term ? ` · commanded ${yn(hw.term[ch])}` : ''))))),
@@ -2749,7 +2749,7 @@ function xfOut(x, xi) {
 // Static, trusted content (written here, never from the board), so innerHTML is fine.
 const HELP = [
   { id: 'start', group: 'Basics', title: 'Getting started', html: `
-<p>This page sets up and watches the CAN isolator (TechOverflow CANipulator or DTM4 CAN Gateway rev C) over its USB-C cable. Everything runs in this page: nothing is installed and nothing goes to the internet.</p>
+<p>This page sets up and watches the CAN isolator (Gateway7 board) over its USB-C cable. Everything runs in this page: nothing is installed and nothing goes to the internet.</p>
 <ol>
 <li><b>Use Chrome or Edge</b> on a Mac, Windows or Linux computer. Safari and Firefox can’t talk to USB serial devices, and phones and tablets can’t either. In the ConfigTool folder, double-click <code>Open Config Tool.command</code> (Mac) or <code>Open Config Tool.bat</code> (Windows): it opens the page in Chrome, or Edge if Chrome isn’t installed.</li>
 <li><b>Close other serial programs</b> (PlatformIO monitor, Arduino IDE serial monitor). Only one program can use the port at a time.</li>
@@ -2866,8 +2866,8 @@ const HELP = [
   { id: 'settings', group: 'Tabs', title: 'Bus settings tab', html: `
 <ul>
 <li><b>Bit rates</b> for each bus (125k / 250k / 500k / 1M). Take effect after Save + restart.</li>
-<li><b>Connectors:</b> normally Bus A is on CAN0 and Bus B on CAN1; swap if the harness is the other way round. Only the physical connector changes. Takes effect after Save + restart.</li>
-<li><b>120 Ω termination</b> (DTM4 CAN Gateway rev C, firmware 2.9+; hidden on other boards): one switch for Port 1 (CAN0) and one for Ports 2–6 (CAN1, one bus). Turn it on only if the board is at a physical end of that bus, which with several branches on ports 2–6 it usually isn’t. Works as soon as you Send, without a restart; Save keeps it. It stays with the connector if you swap the buses. Both are off on factory defaults, and loading a settings file from older firmware sets both off. The terminators open whenever the board is unpowered, restarting or being flashed, and on firmware older than 2.9. The status shows what is commanded: the board can’t measure termination.</li>
+<li><b>Connectors:</b> normally Bus A is on CAN0 (Port 1) and Bus B on CAN1 (Ports 2–6); swap if the harness is the other way round. Only the physical connector changes. Takes effect after Save + restart.</li>
+<li><b>120 Ω termination</b> (firmware 2.9+; hidden on boards without it): one switch for Port 1 (CAN0) and one for Ports 2–6 (CAN1, one bus). Turn it on only if the board is at a physical end of that bus, which with several branches on ports 2–6 it usually isn’t. Works as soon as you Send, without a restart; Save keeps it. It stays with the connector if you swap the buses. Both are off on factory defaults, and loading a settings file from older firmware sets both off. The terminators open whenever the board is unpowered, restarting or being flashed, and on firmware older than 2.9. The status shows what is commanded: the board can’t measure termination.</li>
 <li><b>IDs not in the route table:</b> A → B <i>Drop</i> (whitelist) is what protects the ECU from the chassis bus. B → A <i>Pass</i> keeps every chassis-side device that listens to the ECU working.</li>
 <li><b>Hardware filter on Bus A:</b> the CAN controller rejects chassis-side frames the isolator has no use for, so they cost no CPU. Worked out from the routes automatically. It is off when A → B passes unrouted IDs or when anything needed from Bus A is 29-bit (in this mode the hardware rejects every 29-bit frame), and opens while the sniffer or monitor captures Bus A.</li>
 <li><b>TX max age:</b> a frame that can’t be sent within this time is discarded instead of sent late. Keep it a little above your slowest important period.</li>
@@ -2994,7 +2994,7 @@ const HELP = [
 <li><b>Undo unsaved changes:</b> More… → Board: go back to saved settings, or power-cycle the isolator.</li>
 <li><b>Factory defaults without saving:</b> More… → Board: run factory defaults (RAM only; Save to keep them).</li>
 <li><b>Erase saved settings:</b> More… → Board: erase saved settings; the board starts on the factory defaults next time.</li>
-<li><b>Factory reset without a computer:</b> hold the <b>BOOT</b> button for 3 seconds while the isolator is running. The LED flashes white, the saved settings are erased and it restarts on the defaults. <i>Don’t</i> hold BOOT while powering up: that starts the chip’s flashing mode instead (just power-cycle to leave it).</li>
+<li><b>Factory reset without a computer:</b> open the housing and hold the <b>BOOT</b> button for 3 seconds while the isolator is running. The LED flashes white, the saved settings are erased and it restarts on the defaults. <i>Don’t</i> hold BOOT while powering up: that starts the chip’s flashing mode instead (just power-cycle to leave it).</li>
 <li><b>Damaged settings:</b> saved settings are checked (version, checksum, every field) at every boot; if they fail, the board runs the factory defaults and the top label says the saved settings were invalid. Settings saved by older firmware are upgraded automatically.</li>
 <li><b>Backups:</b> More… → Export settings to a file. Keep one before big changes.</li>
 </ul>` },
@@ -3003,7 +3003,7 @@ const HELP = [
 <h4>Connect does nothing / no port in the list</h4>
 <ul><li>Use Chrome or Edge (the button says “Needs Chrome or Edge” in other browsers).</li><li>Close PlatformIO / Arduino serial monitors and any other tab with this page connected.</li><li>Try another USB-C cable (some only carry power) or port. If the board was held in BOOT at power-up, power-cycle it.</li><li><b>Windows:</b> Windows 10 and 11 install the driver by themselves the first time the board is plugged in (it appears in Device Manager under Ports as “USB Serial Device (COM…)”). If it says the port is in use, close any program holding that COM port.</li><li><b>Linux:</b> your user needs access to serial ports (usually the <code>dialout</code> group: <code>sudo usermod -aG dialout $USER</code>, then log in again).</li></ul>
 <h4>A bus shows Error passive or Bus-off</h4>
-<ul><li>Is the other node powered and connected? A bus with only the isolator on it can’t acknowledge frames.</li><li>Check CAN-H / CAN-L aren’t swapped and that the bus has 120 Ω at each end. The ECU side usually needs the isolator’s own termination on. DTM4 CAN Gateway rev C: switch it under <b>Bus settings</b> (both off from the factory). CANipulator: bridge the solder jumper for that channel (open from the factory).</li><li>Check both buses run the bit rate set on Bus settings.</li></ul>
+<ul><li>Is the other node powered and connected? A bus with only the isolator on it can’t acknowledge frames.</li><li>Check CAN-H / CAN-L aren’t swapped and that the bus has 120 Ω at each end. If the isolator is at the end of that bus, turn on its termination under <b>Bus settings</b> (both off from the factory).</li><li>Check both buses run the bit rate set on Bus settings.</li></ul>
 <h4>A frame isn’t reaching the other side</h4>
 <ul><li>ID sniffer: is it received at all, and what does the Route column say? <i>Default: drop</i> means no route; a row number means that row decided.</li><li>An earlier row may cover it (look for “never used” warnings), or the ID type (11/29-bit) or direction may not match.</li><li>A transform condition may be dropping it: test it with Try it.</li><li>Frame monitor with A TX / B TX shows exactly what the isolator sends.</li></ul>
 <h4>A generated frame isn’t sent</h4>
@@ -3030,7 +3030,7 @@ const HELP = [
 <li>The isolator sits between the ECU and the rest of the car. A wrong route, transform or generated frame can stop data the ECU, cluster or ABS-related functions rely on. Test changes with <b>Send to board</b> (RAM only) on the bench or with the car stationary before saving.</li>
 <li>Save settings and update firmware with the engine off: flash writes briefly pause CAN reception.</li>
 <li>Test frames go onto the real bus; use them deliberately.</li>
-<li>Remove any bench link between CAN0 and CAN1 before installing in the car: forwarded frames would otherwise loop.</li>
+<li>Remove any bench link between Port 1 (CAN0) and Ports 2–6 (CAN1) before installing in the car: forwarded frames would otherwise loop.</li>
 <li>Keep an exported settings file as a known-good backup.</li>
 </ul>` },
 

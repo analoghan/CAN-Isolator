@@ -1,8 +1,8 @@
 // CanIsolatorC6.ino
 // Two-bus CAN isolator / gateway for the ESP32-C6 (two on-chip TWAI
-// controllers, two CAN transceivers). One binary runs on both boards:
-//   - TechOverflow CANipulator (ESP32-C6-WROOM-1U)
-//   - DTM4 CAN Gateway 7, rev C (ESP32-C6-MINI-1U-H4)
+// controllers, two CAN transceivers), for the Gateway7 board:
+//   - DTM4 CAN Gateway 7, rev C (ESP32-C6-MINI-1U-H4), see ../Gateway7
+//   - still runs on the deprecated CANipulator (ESP32-C6-WROOM-1U)
 // Originally ported from the Teensy 4.x / FlexCAN_T4 version (deprecated;
 // see the git tag "teensy-final").
 // Toolchain: Arduino-ESP32 4.x (ESP-IDF 6.x) - uses the IDF "esp_twai" driver.
@@ -76,7 +76,7 @@
 // dropped, never the CAN traffic.
 //
 // ============================================================
-// WIRING (same CAN pins on both boards)
+// WIRING (Gateway7)
 // ============================================================
 //   Connector CAN0: TX GPIO17, RX GPIO16, RS GPIO0, shutdown GPIO3
 //   Connector CAN1: TX GPIO19, RX GPIO18, RS GPIO1, shutdown GPIO2
@@ -87,13 +87,13 @@
 //     on            : Bus A (chassis) = CAN1,  Bus B (ECU) = CAN0
 //   Only the physical connector changes. All routing, generated frames, and
 //   stats keep the same meaning: A is always the chassis side, B is the ECU.
-//   Gateway rev C: CAN0 = port 1, CAN1 = ports 2-6 (one bus, in parallel).
+//   CAN0 = port 1, CAN1 = ports 2-6 (one bus, in parallel).
 //
 //   120 ohm termination, per connector:
-//     CANipulator   : a solder jumper per channel (open from the factory).
-//     Gateway rev C : a photorelay per channel, switched by the term settings:
+//     Gateway7      : a photorelay per channel, switched by the term settings:
 //                     GPIO20 = CAN0, GPIO21 = CAN1, HIGH = on. Open whenever
 //                     the pin isn't driven (no power, reset, flashing mode).
+//     older board   : solder jumpers; the term pins are never driven there.
 //   Terminate only if the isolator is at a physical end of that bus. On the
 //   ECU side the isolator is normally one of only two nodes, so that side
 //   usually needs it.
@@ -176,12 +176,12 @@ static const uint32_t WATCHDOG_TIMEOUT_MS = 1000;
 // Priority of the CAN task (Arduino's loop task is 1). See canTask().
 static const UBaseType_t CAN_TASK_PRIORITY = 5;
 
-// Pin map of both boards, indexed by connector (CAN0, CAN1).
+// Gateway7 pin map, indexed by connector (CAN0, CAN1).
 static const gpio_num_t CH_TX[2]   = { GPIO_NUM_17, GPIO_NUM_19 };
 static const gpio_num_t CH_RX[2]   = { GPIO_NUM_16, GPIO_NUM_18 };
 static const uint8_t    CH_RS[2]   = { 0, 1 };   // HIGH = standby, LOW = normal
 static const uint8_t    CH_SHDN[2] = { 3, 2 };   // HIGH = shutdown, LOW = normal
-// Gateway rev C only (see hasTerm): HIGH = 120 ohm on. Not driven on other boards.
+// Gateway7 only (see hasTerm): HIGH = 120 ohm on. Not driven on other boards.
 static const gpio_num_t CH_TERM[2] = { GPIO_NUM_20, GPIO_NUM_21 };
 static const uint32_t   TERM_SETTLE_MS = 10;     // photorelay turn-on time, datasheet maximum
 static const uint8_t    PIN_LED    = 8;          // addressable RGB status LED
@@ -374,11 +374,11 @@ static uint32_t hwBaud[2];                  // bit rates the controllers run at
 static uint8_t  hwSwap;
 
 // ---------------------------------------------------------------------------
-// SWITCHABLE TERMINATION (Gateway rev C)
+// SWITCHABLE TERMINATION (Gateway7)
 // ---------------------------------------------------------------------------
 // The boards are told apart by the chip package, which the chip itself
 // reports: the Gateway's MINI-1U-H4 module has an ESP32-C6FH4 (flash inside,
-// package 1), the CANipulator's WROOM-1U has a plain ESP32-C6 (package 0).
+// package 1), the older board's WROOM-1U has a plain ESP32-C6 (package 0).
 // On anything but package 1 the termination pins are never touched.
 static bool    hasTerm;
 static uint8_t termOut[2];          // what the pins are commanded to (there is no readback)

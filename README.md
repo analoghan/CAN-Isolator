@@ -12,7 +12,7 @@
 
 <p align="center">
   <img alt="Firmware 2.9.0" src="https://img.shields.io/badge/firmware-2.9.0-a3263f">
-  <img alt="ESP32-C6" src="https://img.shields.io/badge/hardware-ESP32--C6-2f6fd6">
+  <img alt="ESP32-C6" src="https://img.shields.io/badge/hardware-Gateway7%20(ESP32--C6)-2f6fd6">
   <img alt="Chrome or Edge" src="https://img.shields.io/badge/config%20tool-Chrome%20%7C%20Edge-d9822b">
   <img alt="GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-555">
 </p>
@@ -44,7 +44,7 @@ The isolator splits the network in two:
 | ⏱ **Generated frames** | Up to 8 frames the isolator builds on a timer from cached source data (scale, offset, counters, checksums/CRC-8), e.g. dash frames the ECU can't produce. They stop automatically when their source goes stale. |
 | #️⃣ **Checksums** | Sum, XOR, nibble and CRC-8 checksums (with presets such as SAE J1850 and AUTOSAR) for modules that reject frames without a valid one. |
 | 📄 **DBC export** | Writes a `.dbc` of exactly what the isolator sends on a bus — merged bytes keep their signal names, rescaled copies their units — ready to import into the ECU software. |
-| 🔌 **Switchable termination** | On the DTM4 CAN Gateway rev C, turn each connector's 120 Ω terminator on or off from the page. |
+| 🔌 **Switchable termination** | Turn the 120 Ω terminator of each bus on or off from the page. |
 | 🛡 **Hardware filter** | Bus A's CAN controller rejects frames nothing needs, so a flooded chassis bus costs no CPU. |
 | 🔍 **Find signals** | ID sniffer, frame monitor with a bit analyzer, and **What changed?**, which finds the bit behind a button or switch by comparing a "background" capture with the action. |
 | 📈 **Graph** | Plot DBC or hand-defined signals over time, live or from a recording, with a crosshair synced across charts. |
@@ -67,12 +67,15 @@ The isolator splits the network in two:
     <td><img src="docs/images/screen-what-changed.png" alt="What changed? results"><br><sub><b>What changed?:</b> the button's bit, found in one try</sub></td>
     <td><img src="docs/images/screen-replay.png" alt="Record and replay tab"><br><sub><b>Record & replay:</b> bench-test with a recorded drive</sub></td>
   </tr>
+  <tr>
+    <td colspan="2"><img src="docs/images/screen-settings.png" alt="Bus settings with the 120 ohm termination switches"><br><sub><b>Bus settings:</b> bit rates, which ports each bus uses, and switchable termination</sub></td>
+  </tr>
 </table>
 
 ## Quick start
 
 **You need:**
-- a supported board: TechOverflow CANipulator, or DTM4 CAN Gateway rev C (both ESP32-C6, same firmware)
+- a [Gateway7](Gateway7) board (DTM4 CAN Gateway 7, rev C)
 - a USB-C data cable
 - Chrome or Edge on a Mac, Windows or Linux computer
 
@@ -81,19 +84,28 @@ The isolator splits the network in two:
    cd CanIsolatorC6
    pio run -t upload
    ```
-   Later updates are done from the config tool (**More… → Update firmware…**, then pick `Firmware/CanIsolatorC6-<version>.bin`).
+   Do this before closing the housing: the BOOT and RESET buttons are inside. Later updates are done from the config tool (**More… → Update firmware…**, then pick `Firmware/CanIsolatorC6-<version>.bin`).
 2. **Open the config tool:** double-click `ConfigTool/Open Config Tool.command` (Mac) or `ConfigTool/Open Config Tool.bat` (Windows), or open `ConfigTool/index.html` in Chrome or Edge.
 3. **Connect:** click **Connect** and pick *USB JTAG/serial debug unit* (on Windows, *USB Serial Device (COM…)*).
 
    <img src="docs/images/screen-start.png" width="640" alt="Start screen of the config tool">
 
 4. **Wire it in:**
-   - Bus A goes to the chassis side and Bus B to the ECU.
-   - Bus B usually needs the board's 120 Ω termination. Gateway rev C: turn it on under **Bus settings**. CANipulator: bridge that channel's solder jumper.
+   - Bus A (Port 1) goes to the chassis side and Bus B (Ports 2–6) to the ECU. Swap them under **Bus settings** if you need the five ports on the chassis side.
+   - Bus B needs the board's 120 Ω termination if the board is at the end of that bus (it usually is): turn it on under **Bus settings**.
    - The Status tab should show both buses *Active*.
 
 > [!TIP]
 > Press <kbd>?</kbd> on any tab for help about that tab. The complete help is also in **[docs/USER-GUIDE.md](docs/USER-GUIDE.md)**.
+
+## Hardware
+
+<p align="center"><img src="docs/images/gateway7-housing.png" width="600" alt="Gateway7: six DTM ports in a 3D-printed housing"></p>
+
+**[Gateway7](Gateway7)** is the board this project runs on: six DTM 4-pin ports (one on the first bus, five on the second), an ESP32-C6, switchable termination, 12 V or USB power, and a printable housing. The folder has the KiCad project, manufacturing files, housing models, and the [build and first power-up guide](Gateway7/README.md).
+
+> [!NOTE]
+> Gateway7 rev C is the planned production design and **hasn't been tested yet**. Firmware 2.9.0, which adds its termination control, hasn't been run on hardware either.
 
 ## Using it: the essentials
 
@@ -177,7 +189,7 @@ Settings from before firmware 2.7 used a separate Buttons tab; **Transforms → 
   <img src="docs/images/screen-review.png" width="560" alt="Review dialog listing the changes before they are applied">
 
 - **More… → Board: go back to saved settings** undoes unsaved changes instantly.
-- **No computer?** Hold BOOT for 3 s while running to erase the saved settings and restart on the defaults. Don't hold BOOT at power-up: that enters flashing mode.
+- **No computer?** Open the housing and hold BOOT for 3 s while running to erase the saved settings and restart on the defaults. Don't hold BOOT at power-up: that enters flashing mode.
 - Back up with **More… → Export settings** (routes, transforms, generated frames and saved signals).
 </details>
 
@@ -201,7 +213,7 @@ More recipes, every tab explained, bit numbering (Motorola vs Intel), troublesho
 
 ## Performance
 
-Measured on the bench with firmware 2.8.0:
+Measured on the bench with firmware 2.8.0 on an earlier ESP32-C6 board (not yet repeated on Gateway7):
 
 | Measure | Result |
 |---|---|
@@ -214,12 +226,13 @@ Measured on the bench with firmware 2.8.0:
 
 | Folder | What it is |
 |---|---|
+| [`Gateway7/`](Gateway7) | Hardware: KiCad project, manufacturing files, housing, and the [build guide](Gateway7/README.md). |
 | [`CanIsolatorC6/`](CanIsolatorC6) | Firmware (PlatformIO, Arduino-ESP32 4.x). The USB protocol is documented at `handleCommand()`. |
 | [`ConfigTool/`](ConfigTool) | The browser config tool: one self-contained `index.html` using Web Serial, plus Mac and Windows launchers. |
 | [`Firmware/`](Firmware) | Prebuilt app images for **More… → Update firmware**. Every build copies its image here. |
 | [`docs/`](docs) | [User guide](docs/USER-GUIDE.md) (generated from the in-page help), [roadmap](docs/ROADMAP.md) and images. |
 | [`tools/`](tools) | `export-guide.js` regenerates the user guide from the page. |
-| [`CanipulatorTest/`](CanipulatorTest) | Bring-up test firmware for the board: self test, pin test, cross test, listen-only monitor. |
+| [`Gateway7Test/`](Gateway7Test) | Bench bring-up test for a new Gateway7 board: CAN self test, control pins, termination relays, cross test. |
 
 ### Building
 
@@ -240,7 +253,7 @@ node tools/export-guide.js    # rewrites docs/USER-GUIDE.md
 
 ### Older hardware
 
-The CANipulator and the DTM4 CAN Gateway rev C (both ESP32-C6) are supported; the firmware detects which one it is on. The earlier Teensy 4.0 version is deprecated and preserved at the tag [`teensy-final`](../../tree/teensy-final).
+Gateway7 is the only documented hardware. The firmware still runs on the earlier CANipulator board, which is deprecated. The Teensy 4.0 version is deprecated too, and preserved at the tag [`teensy-final`](../../tree/teensy-final).
 
 ## Roadmap
 

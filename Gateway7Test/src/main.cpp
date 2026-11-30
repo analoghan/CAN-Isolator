@@ -1,12 +1,18 @@
-// CanipulatorTest - hardware bring-up test for both CAN channels on the
-// TechOverflow CANipulator (ESP32-C6-WROOM-1U, two on-chip TWAI controllers).
+// Gateway7Test - bench bring-up test for a new Gateway7 board (DTM4 CAN Gateway 7
+// rev C, ESP32-C6-MINI-1U-H4). CAN0 = Port 1, CAN1 = Ports 2-6.
+//
+// BENCH ONLY. The tests transmit, and they run by themselves at power-up: don't
+// connect the board to a car while this firmware is on it.
 //
 // Open the serial monitor at 115200 (USB-C). Commands:
 //   a  run ALL tests (also runs at boot and when the BOOT button is pressed)
 //   s  self-test each channel           (no wiring needed)
 //   p  control-pin test (RS / shutdown) (no wiring needed)
-//   x  cross test CAN0 <-> CAN1         (needs CAN0 wired to CAN1, see below)
-//   l  listen-only monitor on both channels (safe on a live car bus); any key stops
+//   t  termination relay test           (nothing connected to any port)
+//   x  cross test CAN0 <-> CAN1         (Port 1 wired to any of Ports 2-6, see below)
+//   l  listen-only monitor on both channels; any key stops
+//   d  raw pin and edge-timing diagnostic
+//   6  switch the CAN0 (Port 1) terminator    7  switch the CAN1 (Ports 2-6) terminator
 //   1/2/5/8  bit rate 125k / 250k / 500k / 1M   (default 500k)
 //   ?  help
 //
@@ -19,22 +25,39 @@
 //   standby (RS high), then in shutdown. It MUST fail in those states; if it
 //   still passes, the control pin isn't reaching the transceiver.
 //
-// CROSS TEST wiring: CAN0-H to CAN1-H, CAN0-L to CAN1-L, plus ~120 ohm across
-//   H/L (or bridge one termination solder jumper; both are open from the
-//   factory). Each channel sends to the other and the other ACKs, so this
-//   proves real two-node traffic in both directions.
-//   The self/pin/cross tests TRANSMIT - do not run them while connected to the car.
+// TERMINATION TEST: without 120 ohm across it, a bus takes much longer to return
+//   to recessive. The release time of both channels is measured with each
+//   terminator off and on: the switched bus must get clearly faster, the other
+//   one must not change. Needs the two buses separate and nothing on the ports.
+//   It proves the relays switch, not the resistance: check that with a meter.
+//
+// CROSS TEST wiring: Port 1 to Port 2, CAN+ to CAN+ and CAN- to CAN-. Both
+//   terminators are switched on for this test. Each channel sends to the other
+//   and the other ACKs, so it proves real two-node traffic in both directions.
+//
+// After the self, control-pin, termination and cross tests, the terminators go
+// back to what keys 6 and 7 set (off at power-up).
 
 #include <Arduino.h>
 #include "driver/twai.h"
+#include "driver/gpio.h"
+#include "esp_efuse.h"
+#include "esp_cpu.h"
 
-// ---- Pin map (CANipulator datasheet, "I/O Usage & Functions") ----
+// ---- Pin map (same as CanIsolatorC6) ----
 static const gpio_num_t CAN_RX[2]   = { GPIO_NUM_16, GPIO_NUM_18 };
 static const gpio_num_t CAN_TX[2]   = { GPIO_NUM_17, GPIO_NUM_19 };
 static const uint8_t    CAN_RS[2]   = { 0, 1 };  // high = standby, low = high-speed
 static const uint8_t    CAN_SHDN[2] = { 3, 2 };  // high = shutdown (note CAN0=GPIO3, CAN1=GPIO2)
 static const uint8_t    PIN_LED     = 8;         // addressable RGB LED
 static const uint8_t    PIN_BUTTON  = 9;         // BOOT / user button, active low
+
+static const gpio_num_t CAN_TERM[2] = { GPIO_NUM_20, GPIO_NUM_21 };  // high = 120 ohm on
+static const uint32_t TERM_SETTLE_MS = 20;       // relay: 10 ms maximum
+static const char *PORTS[2] = { "Port 1", "Ports 2-6" };
+
+static bool hasTerm = false;                     // the chip is the one Gateway7 uses
+static uint8_t termKey[2] = { 0, 0 };            // set with keys 6 and 7
 
 static uint32_t bitrate = 500000;
 static twai_handle_t h[2] = { nullptr, nullptr };
@@ -47,6 +70,15 @@ static void transceiverActive(int ch) {
   digitalWrite(CAN_SHDN[ch], LOW);
   digitalWrite(CAN_RS[ch], LOW);
 }
+
+// On any other board the termination pins are left alone (what they connect to is unknown).
+static void setTerm(uint8_t t0, uint8_t t1) {
+  if (!hasTerm) return;
+  gpio_set_level(CAN_TERM[0], t0);
+  gpio_set_level(CAN_TERM[1], t1);
+  delay(TERM_SETTLE_MS);
+}
+static void restoreTerm() { setTerm(termKey[0], termKey[1]); }
 
 static twai_timing_config_t timingFor(uint32_t rate) {
   switch (rate) {
@@ -142,6 +174,7 @@ static int selfTestOnce(int ch, int n, bool verbose) {
 }
 
 static bool testSelf() {
+  setTerm(1, 1);
   const int N = 50;
   bool all = true;
   Serial.printf("\n== SELF TEST (no-ACK + self-reception, %lu bit/s, %d frames) ==\n", bitrate, N);
@@ -163,13 +196,15 @@ static bool testSelf() {
   }
   if (!all)
     Serial.println("  Hint: if this passes at 125k ('1' then 's') but fails at 500k, the bus has no termination -\n"
-                   "        add 120 ohm across H/L or bridge the termination jumper. 'd' measures edge timing.");
+                   "        check the relay with 't'. 'd' measures edge timing.");
+  restoreTerm();
   return all;
 }
 
 // ------------------------------------------------------------------ control pin test
 
 static bool testControlPins() {
+  setTerm(1, 1);
   bool all = true;
   Serial.printf("\n== CONTROL PIN TEST (self test must FAIL when the transceiver is disabled) ==\n");
   for (int ch = 0; ch < 2; ch++) {
@@ -197,6 +232,7 @@ static bool testControlPins() {
                   backPass ? "PASS" : "FAIL");
     all &= stbyPass && shdnPass && backPass;
   }
+  restoreTerm();
   return all;
 }
 
@@ -215,6 +251,7 @@ static int sendAcross(int from, int to, int n) {
 }
 
 static bool testCross() {
+  setTerm(1, 1);
   const int N = 100;
   Serial.printf("\n== CROSS TEST CAN0 <-> CAN1 (normal mode, %lu bit/s, %d frames each way) ==\n", bitrate, N);
   transceiverActive(0);
@@ -232,12 +269,13 @@ static bool testCross() {
     if (!all) {
       printStatus(0);
       printStatus(1);
-      Serial.println("    Check: CAN0-H<->CAN1-H, CAN0-L<->CAN1-L, ~120 ohm across H/L, nothing else on the wires.");
+      Serial.println("    Check: Port 1 to Port 2, CAN+ to CAN+ and CAN- to CAN-, nothing else on the wires.");
       Serial.println("    0 frames + rising TEC usually = no wiring between channels (no ACK). H/L swapped also gives this.");
     }
   }
   canStop(0);
   canStop(1);
+  restoreTerm();
   return all;
 }
 
@@ -315,7 +353,7 @@ static void testEdgeTiming() {
     if (r > 8000) Serial.print("  <- SLOW: bus not terminated? (limits bit rate)");
     Serial.println();
   }
-  Serial.println("  (coarse: GPIO polling inflates these. Measured on this board: ~5.8 us terminated, ~11.4 us unterminated)");
+  Serial.println("  (coarse: GPIO polling inflates these. On an earlier board: ~5.8 us terminated, ~11.4 us unterminated)");
 }
 
 static void testRawPins() {
@@ -337,6 +375,75 @@ static void testRawPins() {
       }
     transceiverActive(ch);
   }
+}
+
+// ------------------------------------------------------------------ termination relays
+
+enum TermResult { T_PASS, T_FAIL, T_SKIP };
+
+// True when dominant on one channel shows up on the other: the ports are joined.
+static bool busesJoined() {
+  bool joined = false;
+  for (int a = 0; a < 2; a++) {
+    int b = 1 - a;
+    pinMode(CAN_RX[b], INPUT);
+    gpio_set_level(CAN_TX[b], 1); pinMode(CAN_TX[b], OUTPUT); gpio_set_level(CAN_TX[b], 1);
+    gpio_set_level(CAN_TX[a], 1); pinMode(CAN_TX[a], OUTPUT); gpio_set_level(CAN_TX[a], 1);
+    delayMicroseconds(200);
+    bool idle = digitalRead(CAN_RX[b]);
+    digitalWrite(CAN_TX[a], LOW);
+    delayMicroseconds(50);
+    bool dom = !digitalRead(CAN_RX[b]);
+    digitalWrite(CAN_TX[a], HIGH);
+    delayMicroseconds(200);
+    if (idle && dom) joined = true;
+    pinMode(CAN_TX[a], INPUT); pinMode(CAN_TX[b], INPUT);
+  }
+  return joined;
+}
+
+static TermResult testTermination() {
+  Serial.println("\n== TERMINATION RELAY TEST (nothing connected to any port) ==");
+  if (!hasTerm) { Serial.println("  skipped: not a Gateway7 chip, so the termination pins are not driven"); return T_SKIP; }
+  transceiverActive(0);
+  transceiverActive(1);
+  delay(2);
+  setTerm(1, 1);
+  bool joined = busesJoined();
+  if (joined) {
+    Serial.println("  skipped: the two buses are joined. Unplug the link and press 't'.");
+    restoreTerm();
+    return T_SKIP;
+  }
+  // rel[k][ch]: k = 0 both off, 1 CAN0 on, 2 CAN1 on, 3 both off again (the relays must also open)
+  static const uint8_t ST[4][2] = { {0, 0}, {1, 0}, {0, 1}, {0, 0} };
+  uint32_t rel[4][2];
+  bool valid = true;
+  for (int k = 0; k < 4; k++) {
+    setTerm(ST[k][0], ST[k][1]);
+    for (int ch = 0; ch < 2; ch++) {
+      uint32_t fall;
+      edgeTiming(ch, fall, rel[k][ch]);
+      if (fall > 90000 || rel[k][ch] > 90000 || rel[k][ch] == 0) valid = false;   // timed out: the transceiver didn't answer
+    }
+  }
+  restoreTerm();
+  for (int k = 0; k < 4; k++)
+    Serial.printf("  %-8s CAN0 release %6lu ns   CAN1 release %6lu ns\n",
+                  k == 1 ? "CAN0 on:" : k == 2 ? "CAN1 on:" : "both off:", rel[k][0], rel[k][1]);
+  if (!valid) { Serial.println("  FAIL: no usable timing. Fix the self test first."); return T_FAIL; }
+  bool all = true;
+  for (int ch = 0; ch < 2; ch++) {
+    uint32_t on = rel[1 + ch][ch], other = rel[2 - ch][ch], off = rel[0][ch], off2 = rel[3][ch];
+    bool closes = on * 100 < off * 75;                             // at least 25 % faster
+    bool opens  = on * 100 < off2 * 75;
+    bool alone  = other * 100 > off * 80;                          // the other relay doesn't affect this bus
+    all &= closes && opens && alone;
+    Serial.printf("  CAN%d (%s): switches on %s | switches off %s | unaffected by the other %s\n", ch, PORTS[ch],
+                  closes ? "PASS" : "FAIL", opens ? "PASS" : "FAIL", alone ? "PASS" : "FAIL");
+  }
+  if (!all) Serial.println("  Hint: unplug everything from the ports. A terminator on the harness hides the difference.");
+  return all ? T_PASS : T_FAIL;
 }
 
 // ------------------------------------------------------------------ listen monitor
@@ -379,8 +486,10 @@ static void listenMonitor() {
 // ------------------------------------------------------------------ main
 
 static void help() {
-  Serial.printf("\nCANipulator dual-CAN test. Bit rate: %lu\n", bitrate);
-  Serial.println("  a=all  s=self  p=control pins  x=cross (CAN0 wired to CAN1)  l=listen monitor");
+  Serial.printf("\nGateway7 bring-up test (BENCH ONLY: it transmits). Bit rate: %lu\n", bitrate);
+  Serial.println("  a=all  s=self  p=control pins  t=termination relays  x=cross (Port 1 wired to Port 2)  l=listen  d=diagnostic");
+  Serial.printf("  6=CAN0 terminator (%s)  7=CAN1 terminator (%s)%s\n", termKey[0] ? "on" : "off", termKey[1] ? "on" : "off",
+                hasTerm ? "" : "   NOT A GATEWAY7 CHIP: termination is not driven");
   Serial.println("  1=125k 2=250k 5=500k 8=1M  ?=help   BOOT button = run all");
 }
 
@@ -388,15 +497,26 @@ static void runAll() {
   led(20, 20, 0);  // yellow = running
   bool s = testSelf();
   bool p = testControlPins();
+  TermResult t = testTermination();
   bool x = testCross();
-  Serial.printf("\n== SUMMARY @ %lu bit/s:  self %s | control pins %s | cross %s ==\n",
-                bitrate, s ? "PASS" : "FAIL", p ? "PASS" : "FAIL", x ? "PASS" : "FAIL");
-  if (s && p && x)  led(0, 30, 0);   // green  = everything passed
-  else if (s && p)  led(0, 0, 30);   // blue   = board OK, cross test failed (check the H/L wiring)
-  else              led(30, 0, 0);   // red    = channel hardware fault
+  Serial.printf("\n== SUMMARY @ %lu bit/s:  self %s | control pins %s | termination %s | cross %s ==\n",
+                bitrate, s ? "PASS" : "FAIL", p ? "PASS" : "FAIL",
+                t == T_PASS ? "PASS" : t == T_FAIL ? "FAIL" : "SKIPPED", x ? "PASS" : "FAIL");
+  Serial.println("  Termination needs the ports empty and cross needs Port 1 wired to Port 2, so a good board takes two runs:");
+  Serial.println("  ports empty: termination PASS, cross FAIL.   linked: termination SKIPPED, cross PASS.");
+  if (!s || !p || t == T_FAIL) led(30, 0, 0);   // red    = hardware fault
+  else if (x)                  led(0, 30, 0);   // green  = linked run passed
+  else                         led(0, 0, 30);   // blue   = board OK, no link between the ports
 }
 
 void setup() {
+  hasTerm = esp_efuse_get_pkg_ver() == 1;        // ESP32-C6FH4, the chip in Gateway7's MINI-1U-H4 module
+  if (hasTerm) for (int ch = 0; ch < 2; ch++) {
+    gpio_set_level(CAN_TERM[ch], 0);
+    pinMode(CAN_TERM[ch], OUTPUT);
+  }
+  // TX recessive before the transceivers are enabled (gpio_set_level: digitalWrite does nothing before pinMode)
+  for (int ch = 0; ch < 2; ch++) { gpio_set_level(CAN_TX[ch], 1); pinMode(CAN_TX[ch], OUTPUT); gpio_set_level(CAN_TX[ch], 1); }
   for (int ch = 0; ch < 2; ch++) {
     pinMode(CAN_RS[ch], OUTPUT);
     pinMode(CAN_SHDN[ch], OUTPUT);
@@ -424,7 +544,10 @@ void loop() {
     case 'a': runAll(); break;
     case 's': testSelf(); break;
     case 'p': testControlPins(); break;
+    case 't': testTermination(); break;
     case 'x': testCross(); break;
+    case '6': termKey[0] ^= 1; restoreTerm(); help(); break;
+    case '7': termKey[1] ^= 1; restoreTerm(); help(); break;
     case 'd': testRawPins(); break;
     case 'l': listenMonitor(); break;
     case '1': bitrate = 125000;  help(); break;

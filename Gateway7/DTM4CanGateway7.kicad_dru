@@ -1,0 +1,4 @@
+(version 1)
+(rule "LED1 reverse-mount cutout"
+	(condition "A.memberOfFootprint('LED1') || B.memberOfFootprint('LED1')")
+	(constraint edge_clearance (min 0.2mm)))

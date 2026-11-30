@@ -1,6 +1,6 @@
 # CAN Isolator config tool
 
-`index.html` sets up the CAN isolator (CANipulator or DTM4 CAN Gateway rev C; firmware `CanIsolatorC6` 2.0 or newer) over USB-C.
+`index.html` sets up the CAN isolator ([Gateway7](../Gateway7) board; firmware `CanIsolatorC6` 2.0 or newer) over USB-C.
 There's nothing to install.
 
 1. Open the page in **Chrome or Edge** (any Chromium browser with Web Serial) on a Mac, Windows or Linux computer.
@@ -24,7 +24,7 @@ There's nothing to install.
 | More… → Export / Import | Back up your settings to a `.json` file, or load them from one. Import also works offline. |
 
 - Bit rate and connector-swap changes take effect after Save plus a restart. Everything else applies immediately.
-- **Factory reset without a computer:** hold BOOT for 3 s while the isolator is running. The LED flashes white,
+- **Factory reset without a computer:** open the housing and hold BOOT for 3 s while the isolator is running. The LED flashes white,
   the saved settings are erased, and the board restarts on the defaults compiled into the firmware.
 - Don't hold BOOT while powering up: that enters flashing mode instead.
 
@@ -75,7 +75,7 @@ There's nothing to install.
   - The Browse box searches IDs, messages and signals.
   - **Export a DBC of what the isolator sends** on either bus: routed and generated frames with their signals followed through transforms (merged bytes keep their names, rescaled copies their units). Import it into the ECU software.
 
-**120 Ω termination** (Bus settings, DTM4 CAN Gateway rev C, firmware 2.9+): one switch per connector, stored with the settings. Both are off by default. Takes effect on Send, without a restart. Hidden on boards without it.
+**120 Ω termination** (Bus settings, firmware 2.9+): one switch per connector, stored with the settings. Both are off by default. Takes effect on Send, without a restart. Hidden on boards without it.
 
 **Bus A hardware filter** (Bus settings, on by default):
 - The CAN controller rejects chassis-side frames the isolator doesn't need, worked out from the route table, so they cost no CPU time.

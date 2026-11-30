@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "Gateway7")(type "KiCad")(uri "${KIPRJMOD}/Gateway7.kicad_sym")(options "")(descr "Rev C local symbols"))
+)
