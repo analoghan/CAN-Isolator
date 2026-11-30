@@ -3,11 +3,13 @@
 **DTM4 CAN Gateway 7, rev C1**: the CAN Isolator board, with six DTM 4-pin ports, an ESP32-C6, two CAN transceivers, switchable 120 Ω termination and a 3D-printed housing.
 
 > [!IMPORTANT]
-> Rev C1 is the build to order. It passes KiCad's checks, but **it hasn't been tested on real hardware yet**. Order a small batch first, and work through [First power-up](#first-power-up) before connecting it to a car. Don't order rev C (the first published files): see below.
+> Rev C1 is the build to order. It passes KiCad's checks, but **it hasn't been tested on real hardware yet**. Order a small batch first, and work through [First power-up](#first-power-up) before connecting it to a car. Rev C is deprecated.
 
 <p align="center"><img src="../docs/images/gateway7-housing.png" width="640" alt="Gateway7 housing with six DTM ports"></p>
 
-## What changed from rev C
+## What changed from rev C (deprecated)
+
+Rev C1 replaces rev C. Rev C's files remain only in the git history.
 
 | Rev C issue | Rev C1 |
 |---|---|
@@ -17,7 +19,7 @@
 | BOOT and RESET out of reach | 2.6 mm pin holes in the tray, and both buttons are labelled on the board |
 | Housing center unsupported | The four blind holes now take M2 inserts, with screw holes in the tray |
 | DTM pin numbers unclear | Pad numbers are the real DTM cavities, printed beside every pin with the port number |
-| **JLC placement rotations** | Rev C's placement file used KiCad's raw angles. JLC reads bottom-side angles as 180° − angle, so most polarized parts would have been turned around. Fixed |
+| JLC placement rotations | The placement file now uses JLC's bottom-side angles (180° − KiCad's angle, plus corrections) and comes with a pin-1 map. Always check JLC's preview |
 
 ## Known limits
 

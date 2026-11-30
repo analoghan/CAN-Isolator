@@ -253,7 +253,7 @@ node tools/export-guide.js    # rewrites docs/USER-GUIDE.md
 
 ### Older hardware
 
-Gateway7 is the only documented hardware. The firmware still runs on the earlier CANipulator board, which is deprecated. The Teensy 4.0 version is deprecated too, and preserved at the tag [`teensy-final`](../../tree/teensy-final).
+Gateway7 is the only documented hardware. The firmware still runs on the earlier CANipulator board, which is deprecated. The Teensy 4.0 version is deprecated too, and preserved at the tag [`teensy-final`](../../tree/teensy-final). Gateway7 rev C is deprecated and replaced by rev C1.
 
 ## Roadmap
 
