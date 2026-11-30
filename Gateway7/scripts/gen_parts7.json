@@ -1,5 +1,5 @@
 {
- "sheet": "d8ef61bc-21e5-458d-b027-609adcc530d9",
+ "sheet": "347ce953-e8f0-49d8-9a17-888b4bee00f6",
  "parts": [
   {
    "ref": "J1",
@@ -11,12 +11,12 @@
    "fp": "Gateway:DTM4_CABUS_Pin_Footprint",
    "lcsc": "",
    "nets": {
-    "1": "CANA_L",
-    "2": "CANA_H",
-    "3": "GND",
-    "4": "+12V"
+    "1": "+12V",
+    "2": "GND",
+    "3": "CANA_H",
+    "4": "CANA_L"
    },
-   "uuid": "4c3d2314-5c45-4b06-aaae-952b434c1bbc",
+   "uuid": "bd8bf0cb-85f2-48fa-9e30-55d18cfda164",
    "extra": {},
    "nc": []
   },
@@ -30,12 +30,12 @@
    "fp": "Gateway:DTM4_CABUS_Pin_Footprint",
    "lcsc": "",
    "nets": {
-    "1": "CANB_L",
-    "2": "CANB_H",
-    "3": "GND",
-    "4": "+12V"
+    "1": "+12V",
+    "2": "GND",
+    "3": "CANB_H",
+    "4": "CANB_L"
    },
-   "uuid": "c4211231-8366-4be0-abac-4d040e8bf337",
+   "uuid": "d00b478a-d70f-4ee1-8c74-d18b5b354726",
    "extra": {},
    "nc": []
   },
@@ -49,12 +49,12 @@
    "fp": "Gateway:DTM4_CABUS_Pin_Footprint",
    "lcsc": "",
    "nets": {
-    "1": "CANB_L",
-    "2": "CANB_H",
-    "3": "GND",
-    "4": "+12V"
+    "1": "+12V",
+    "2": "GND",
+    "3": "CANB_H",
+    "4": "CANB_L"
    },
-   "uuid": "19614770-0b87-42e1-9476-f8bb0664fe49",
+   "uuid": "4a556b18-8c2d-42bd-a3f7-5f73bd06c49f",
    "extra": {},
    "nc": []
   },
@@ -68,12 +68,12 @@
    "fp": "Gateway:DTM4_CABUS_Pin_Footprint",
    "lcsc": "",
    "nets": {
-    "1": "CANB_L",
-    "2": "CANB_H",
-    "3": "GND",
-    "4": "+12V"
+    "1": "+12V",
+    "2": "GND",
+    "3": "CANB_H",
+    "4": "CANB_L"
    },
-   "uuid": "a8c79f95-75f4-4f04-a891-dc6654b126f5",
+   "uuid": "256ad6f3-9501-4a11-9081-829c0ad71c1b",
    "extra": {},
    "nc": []
   },
@@ -87,12 +87,12 @@
    "fp": "Gateway:DTM4_CABUS_Pin_Footprint",
    "lcsc": "",
    "nets": {
-    "1": "CANB_L",
-    "2": "CANB_H",
-    "3": "GND",
-    "4": "+12V"
+    "1": "+12V",
+    "2": "GND",
+    "3": "CANB_H",
+    "4": "CANB_L"
    },
-   "uuid": "cc56de0a-5714-4987-8a64-f96ac4ce7584",
+   "uuid": "e69327b8-de9c-463d-870e-43d0ae87629f",
    "extra": {},
    "nc": []
   },
@@ -106,12 +106,12 @@
    "fp": "Gateway:DTM4_CABUS_Pin_Footprint",
    "lcsc": "",
    "nets": {
-    "1": "CANB_L",
-    "2": "CANB_H",
-    "3": "GND",
-    "4": "+12V"
+    "1": "+12V",
+    "2": "GND",
+    "3": "CANB_H",
+    "4": "CANB_L"
    },
-   "uuid": "6e92c4a7-5de3-4357-8da8-fac785392c8b",
+   "uuid": "36fd6420-1408-4278-81d1-821d5b90e1ac",
    "extra": {},
    "nc": []
   },
@@ -128,7 +128,7 @@
     "1": "CANA_H",
     "2": "TERM_A"
    },
-   "uuid": "dbbfe49a-082a-4d46-b753-9ccb4dee2c76",
+   "uuid": "572fb162-3c31-43c9-91f3-4e5725dec93a",
    "extra": {},
    "nc": []
   },
@@ -147,7 +147,7 @@
     "3": "TERM_A",
     "4": "CANA_L"
    },
-   "uuid": "06f4a8f8-ec08-45ea-a33c-eb86b1a5d38b",
+   "uuid": "a4c24064-3898-48d1-bcde-ebca85843abb",
    "extra": {
     "MPN": "IXYS CPC1017NTR"
    },
@@ -166,7 +166,7 @@
     "1": "TERM_A_EN",
     "2": "TERM_A_LED"
    },
-   "uuid": "9b9a12fb-9264-4078-a2c8-8227da3b19f6",
+   "uuid": "0bc8b284-c8e4-4bf5-801e-f7d8731c7c0e",
    "extra": {},
    "nc": []
   },
@@ -183,7 +183,7 @@
     "1": "CANB_H",
     "2": "TERM_B"
    },
-   "uuid": "05638819-7c13-4f6c-a648-6a26e5389767",
+   "uuid": "b3bae008-1614-411f-a6c5-a906887e68a4",
    "extra": {},
    "nc": []
   },
@@ -202,7 +202,7 @@
     "3": "TERM_B",
     "4": "CANB_L"
    },
-   "uuid": "4547b3a7-78d1-409b-9416-b53639d6d8eb",
+   "uuid": "ce713f90-ada8-423b-b701-a7ea17738f67",
    "extra": {
     "MPN": "IXYS CPC1017NTR"
    },
@@ -221,7 +221,7 @@
     "1": "TERM_B_EN",
     "2": "TERM_B_LED"
    },
-   "uuid": "506f5eb6-f5c7-4b30-a08e-b5c1999500bd",
+   "uuid": "549854e2-a1f4-4799-a318-9df08617eaa5",
    "extra": {},
    "nc": []
   },
@@ -238,7 +238,7 @@
     "1": "+12V",
     "2": "VIN_F"
    },
-   "uuid": "f890954f-5ae3-4299-a26d-e7136f42355f",
+   "uuid": "23ba005b-7ee8-497b-894d-7fa9538de03f",
    "extra": {
     "MPN": "S0603-S-0.5A"
    },
@@ -250,16 +250,16 @@
    "name": "D_Schottky",
    "x": 48.26,
    "y": 40.64,
-   "value": "B5819W",
-   "fp": "Diode_SMD:D_SOD-123",
-   "lcsc": "C8598",
+   "value": "PMEG10010ELR-Q",
+   "fp": "Diode_SMD:Nexperia_CFP3_SOD-123W",
+   "lcsc": "C5361358",
    "nets": {
     "1": "VIN_L",
     "2": "VIN_F"
    },
-   "uuid": "f8c74f30-5850-4bb1-824d-42a5ce8420fe",
+   "uuid": "c94cf275-87a1-4f9b-b803-99473b7c097e",
    "extra": {
-    "MPN": "B5819W"
+    "MPN": "Nexperia PMEG10010ELR-QX"
    },
    "nc": []
   },
@@ -269,35 +269,35 @@
    "name": "D_Schottky",
    "x": 48.26,
    "y": 55.88,
-   "value": "B5819W",
-   "fp": "Diode_SMD:D_SOD-123",
-   "lcsc": "C8598",
+   "value": "PMEG6010ELR",
+   "fp": "Diode_SMD:Nexperia_CFP3_SOD-123W",
+   "lcsc": "C179432",
    "nets": {
     "1": "VIN_L",
     "2": "VBUS"
    },
-   "uuid": "c044c624-54bc-4b17-8a02-6a87dc764f35",
+   "uuid": "021163c3-6b87-422f-8b68-65c66a88e5db",
    "extra": {
-    "MPN": "B5819W"
+    "MPN": "Nexperia PMEG6010ELRX"
    },
    "nc": []
   },
   {
    "ref": "D3",
    "lib": "Device",
-   "name": "D_Zener",
+   "name": "D_TVS",
    "x": 63.5,
    "y": 50.8,
-   "value": "SMBJ33A",
+   "value": "SMBJ33CA",
    "fp": "Diode_SMD:D_SMB",
-   "lcsc": "C353366",
+   "lcsc": "C83325",
    "nets": {
-    "1": "VIN_L",
+    "1": "VIN_F",
     "2": "GND"
    },
-   "uuid": "3a77607e-9480-4147-92e4-97f0703af64e",
+   "uuid": "64dd1f78-61d2-4592-acf3-0b2d770e6b46",
    "extra": {
-    "MPN": "SMBJ33A"
+    "MPN": "Littelfuse SMBJ33CA"
    },
    "nc": []
   },
@@ -314,7 +314,7 @@
     "1": "VIN_L",
     "2": "GND"
    },
-   "uuid": "915f7ec8-5143-4b70-9c8f-2891200975df",
+   "uuid": "698b5565-1e51-46b0-88e0-7982ff9dea74",
    "extra": {},
    "nc": []
   },
@@ -331,7 +331,7 @@
     "1": "VIN_L",
     "2": "VIN_B"
    },
-   "uuid": "bb3f14e7-7c56-43dd-9155-63fde3b34bf0",
+   "uuid": "b5333b0f-e96d-4c9a-89eb-7ecfe6bdf5ef",
    "extra": {
     "MPN": "Sunlord GZ2012D601TF"
    },
@@ -350,7 +350,7 @@
     "1": "VIN_B",
     "2": "GND"
    },
-   "uuid": "0ea06a40-23be-41be-87aa-8f7837ff656c",
+   "uuid": "03d6f8c7-e5af-4da1-b186-782cfc2b2812",
    "extra": {},
    "nc": []
   },
@@ -367,7 +367,7 @@
     "1": "VIN_B",
     "2": "GND"
    },
-   "uuid": "c03d3185-5179-4648-8692-27566bd0ae47",
+   "uuid": "c0dfc2f7-72dd-416e-84be-958d838beca6",
    "extra": {},
    "nc": []
   },
@@ -388,7 +388,7 @@
     "6": "BUCK_SW",
     "3": "BUCK_FB"
    },
-   "uuid": "5f1a7c2d-279d-4783-ac20-8461807137c6",
+   "uuid": "f1a9dc9c-513b-4632-ad61-5d42f809e5bd",
    "extra": {
     "MPN": "TI LMR16006YQDDCRQ1"
    },
@@ -407,7 +407,7 @@
     "1": "BUCK_CB",
     "2": "BUCK_SW"
    },
-   "uuid": "ee160a12-4980-4823-87e2-0550a6f8c430",
+   "uuid": "163a6a6f-e2a8-4e09-84b3-62caafccf1af",
    "extra": {},
    "nc": []
   },
@@ -424,7 +424,7 @@
     "1": "BUCK_SW",
     "2": "GND"
    },
-   "uuid": "ee83846f-a918-41e6-a709-819f0f1d72a6",
+   "uuid": "31c378e5-90da-4875-b411-3713529208c7",
    "extra": {
     "MPN": "SS110 (100V 1A)"
    },
@@ -443,7 +443,7 @@
     "1": "BUCK_SW",
     "2": "+3V3"
    },
-   "uuid": "3c9f5b7e-6a88-4e97-88d8-ca1816c16418",
+   "uuid": "991a2517-ec3b-4809-8651-e3b1eed5d4d2",
    "extra": {
     "MPN": "Sunlord SWPA4030S6R8MT"
    },
@@ -462,7 +462,7 @@
     "1": "+3V3",
     "2": "BUCK_FB"
    },
-   "uuid": "58bdf5b7-adb8-412b-b47e-c77d46b9f764",
+   "uuid": "208628b2-3218-418f-a75b-884a55ed364d",
    "extra": {},
    "nc": []
   },
@@ -479,7 +479,7 @@
     "1": "BUCK_FB",
     "2": "GND"
    },
-   "uuid": "1581d4c9-0c5d-4c82-9569-71f415c1cd91",
+   "uuid": "b285c044-1b46-4e42-b978-08e0213c0ac1",
    "extra": {},
    "nc": []
   },
@@ -496,7 +496,7 @@
     "1": "+3V3",
     "2": "GND"
    },
-   "uuid": "511c7e5c-0b89-4c23-9456-2c9dcbfc7d7b",
+   "uuid": "d34daa89-0da1-4c74-a3f8-772601451613",
    "extra": {},
    "nc": []
   },
@@ -513,7 +513,7 @@
     "1": "+3V3",
     "2": "GND"
    },
-   "uuid": "da2c6afb-c387-484c-ac5d-63596473be36",
+   "uuid": "d30aacb4-19a9-4015-b6ca-283f7aa5329e",
    "extra": {},
    "nc": []
   },
@@ -566,7 +566,7 @@
     "52": "GND",
     "53": "GND"
    },
-   "uuid": "44b20056-d199-4eec-9489-44a527205be7",
+   "uuid": "162a7ef8-dde0-4e54-ae31-60922237f047",
    "extra": {
     "MPN": "ESP32-C6-MINI-1U-H4"
    },
@@ -601,7 +601,7 @@
     "1": "+3V3",
     "2": "GND"
    },
-   "uuid": "f006efa2-283a-4bfe-b2c6-497ef585d320",
+   "uuid": "eda755c8-35c3-43fb-be24-0b5b4423ff3a",
    "extra": {},
    "nc": []
   },
@@ -618,7 +618,7 @@
     "1": "+3V3",
     "2": "GND"
    },
-   "uuid": "a856be54-eb92-4033-b19a-fbecc6ca8395",
+   "uuid": "3055f765-5467-48ce-9be5-28514e0336fc",
    "extra": {},
    "nc": []
   },
@@ -635,7 +635,7 @@
     "1": "+3V3",
     "2": "EN"
    },
-   "uuid": "464f29e5-bd7d-4b03-8db6-a1f0d9c070dc",
+   "uuid": "a47dc7c1-7fad-4a30-9987-f05ab530c551",
    "extra": {},
    "nc": []
   },
@@ -652,7 +652,7 @@
     "1": "EN",
     "2": "GND"
    },
-   "uuid": "89ae5da3-d5c9-45de-9f92-464dd8ee5783",
+   "uuid": "26d0af27-fea8-467c-95bd-9eb6fa9b8e4a",
    "extra": {},
    "nc": []
   },
@@ -669,7 +669,7 @@
     "1": "EN",
     "2": "GND"
    },
-   "uuid": "26b430e2-9cc2-4998-b250-e7ce5eead19d",
+   "uuid": "ade2f342-2c27-4ca8-90e9-c5f4c4607c6f",
    "extra": {
     "MPN": "XKB TS-1187A-B-A-B"
    },
@@ -688,7 +688,7 @@
     "1": "+3V3",
     "2": "BOOT_GPIO9"
    },
-   "uuid": "8980714f-a137-468f-adab-f10f8fd22dd9",
+   "uuid": "51bbd54f-5a34-4b79-b498-4e7e0b846e03",
    "extra": {},
    "nc": []
   },
@@ -705,7 +705,7 @@
     "1": "BOOT_GPIO9",
     "2": "GND"
    },
-   "uuid": "b70bc729-1874-4b90-8fd8-385821978dc2",
+   "uuid": "d8eb7cd9-85be-4cb0-bca5-70475b6cb33d",
    "extra": {
     "MPN": "XKB TS-1187A-B-A-B"
    },
@@ -724,7 +724,7 @@
     "1": "+3V3",
     "2": "LED_GPIO8"
    },
-   "uuid": "c198b7ca-a0d6-4d25-be8e-eb6244097d17",
+   "uuid": "1c150911-018f-4be2-a3ed-ff904333d308",
    "extra": {},
    "nc": []
   },
@@ -741,7 +741,7 @@
     "1": "LED_GPIO8",
     "2": "LED_DIN"
    },
-   "uuid": "9d4aafab-9208-415f-b41e-acfb3dca6f72",
+   "uuid": "da508d75-1615-4061-a35f-cef4f78624bc",
    "extra": {},
    "nc": []
   },
@@ -759,7 +759,7 @@
     "1": "GND",
     "2": "LED_DIN"
    },
-   "uuid": "0c22bfb2-4b7c-4837-941f-b4a1d0e954ac",
+   "uuid": "b179b816-86fd-487e-a728-58964f865a4e",
    "extra": {
     "MPN": "SK6812MINI-E"
    },
@@ -780,19 +780,19 @@
     "1": "+3V3",
     "2": "GND"
    },
-   "uuid": "583c89f3-1c68-4ca3-a548-c5fb2fea7e9d",
+   "uuid": "ede8868b-4fa4-49bb-9818-8dd84e955393",
    "extra": {},
    "nc": []
   },
   {
    "ref": "U3",
    "lib": "Gateway7",
-   "name": "MAX3051",
+   "name": "TCAN3414",
    "x": 165.1,
    "y": 167.64,
-   "value": "MAX3051ESA+T",
+   "value": "TCAN3414DR",
    "fp": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
-   "lcsc": "C15648",
+   "lcsc": "C22396693",
    "nets": {
     "1": "CAN0_TX",
     "4": "CAN0_RX",
@@ -803,9 +803,9 @@
     "7": "CANA_H",
     "6": "CANA_L"
    },
-   "uuid": "f3ee84fa-210f-4d4e-9fe5-5091f8d78db9",
+   "uuid": "1830f2b5-a418-4f26-af39-382fcb28623b",
    "extra": {
-    "MPN": "MAX3051ESA+T"
+    "MPN": "TI TCAN3414DR"
    },
    "nc": []
   },
@@ -822,19 +822,19 @@
     "1": "+3V3",
     "2": "GND"
    },
-   "uuid": "05cda8df-e909-4fe3-bca4-73c520f3060d",
+   "uuid": "2ebe5a7e-f5f8-4173-80ca-61e203119c8d",
    "extra": {},
    "nc": []
   },
   {
    "ref": "U4",
    "lib": "Gateway7",
-   "name": "MAX3051",
+   "name": "TCAN3414",
    "x": 228.6,
    "y": 167.64,
-   "value": "MAX3051ESA+T",
+   "value": "TCAN3414DR",
    "fp": "Package_SO:SOIC-8_3.9x4.9mm_P1.27mm",
-   "lcsc": "C15648",
+   "lcsc": "C22396693",
    "nets": {
     "1": "CAN1_TX",
     "4": "CAN1_RX",
@@ -845,9 +845,9 @@
     "7": "CANB_H",
     "6": "CANB_L"
    },
-   "uuid": "4eaf938f-31e1-4176-895b-14539deaa103",
+   "uuid": "6f6d4d36-d88c-4821-91c1-7031ee9709bf",
    "extra": {
-    "MPN": "MAX3051ESA+T"
+    "MPN": "TI TCAN3414DR"
    },
    "nc": []
   },
@@ -864,7 +864,7 @@
     "1": "+3V3",
     "2": "GND"
    },
-   "uuid": "00443624-18ef-4df4-bfc4-701edeef330d",
+   "uuid": "aa0c14d8-6021-4805-93f7-beace2352f05",
    "extra": {},
    "nc": []
   },
@@ -882,7 +882,7 @@
     "2": "CANA_L",
     "3": "GND"
    },
-   "uuid": "1faf6b87-d89c-46b7-91ba-7dba2410e095",
+   "uuid": "60c2a47f-b126-4c3d-84a4-ec519018e2b9",
    "extra": {
     "MPN": "Nexperia PESD2CAN,215"
    },
@@ -902,7 +902,7 @@
     "2": "CANB_L",
     "3": "GND"
    },
-   "uuid": "1e26af46-4812-4cb5-93a0-f13427618c2c",
+   "uuid": "9f107aa0-4839-4ee1-aca7-400cbb22d41a",
    "extra": {
     "MPN": "Nexperia PESD2CAN,215"
    },
@@ -934,7 +934,7 @@
     "A7": "USB_DN",
     "B7": "USB_DN"
    },
-   "uuid": "c9cc230e-953e-4509-95d5-df33f48c2aeb",
+   "uuid": "bb2bbbcd-d01e-48de-b4ee-6d7c92f628b1",
    "extra": {
     "MPN": "HRO TYPE-C-31-M-12"
    },
@@ -956,7 +956,7 @@
     "1": "USB_CC1",
     "2": "GND"
    },
-   "uuid": "4ead84c1-5eb8-476b-a07a-1cdf53f8d3c7",
+   "uuid": "fd2d9a2d-c353-4b15-a7d9-363d43a7de4c",
    "extra": {},
    "nc": []
   },
@@ -973,7 +973,7 @@
     "1": "USB_CC2",
     "2": "GND"
    },
-   "uuid": "647d6439-4be4-4e19-a5ea-bda0ee44f928",
+   "uuid": "45480a86-d182-4ea9-a630-70ddc5b194c0",
    "extra": {},
    "nc": []
   },
@@ -994,7 +994,7 @@
     "5": "VBUS",
     "2": "GND"
    },
-   "uuid": "df896dbf-243b-49ed-bebd-1e60f9ce1750",
+   "uuid": "a150fe86-f0d0-493f-8ed9-6ae14dfe0a2f",
    "extra": {
     "MPN": "USBLC6-2SC6"
    },
@@ -1013,7 +1013,7 @@
     "1": "VBUS",
     "2": "GND"
    },
-   "uuid": "00b4371c-93c9-4def-afa9-10f4854393f8",
+   "uuid": "b046b16b-7db4-4f24-827a-6875b977acc0",
    "extra": {},
    "nc": []
   },
@@ -1029,7 +1029,7 @@
    "nets": {
     "1": "GND"
    },
-   "uuid": "ed403dd8-4f9d-4db7-b5f0-eea908c9e74c",
+   "uuid": "8e677f0e-10b2-4dea-b13c-c5225a2cce1c",
    "extra": {},
    "nc": []
   },
@@ -1045,7 +1045,7 @@
    "nets": {
     "1": "+12V"
    },
-   "uuid": "bd7975d6-3999-4275-bb39-4263a291d376",
+   "uuid": "f3d27e34-4cb8-41a0-a97c-557498a021fd",
    "extra": {},
    "nc": []
   },
@@ -1061,7 +1061,7 @@
    "nets": {
     "1": "VIN_L"
    },
-   "uuid": "50243394-609b-461e-a9c9-fc4b4e6d4e23",
+   "uuid": "90b6cd41-5af2-469f-a7da-4e5294d93e61",
    "extra": {},
    "nc": []
   },
@@ -1077,7 +1077,7 @@
    "nets": {
     "1": "+3V3"
    },
-   "uuid": "dd591a14-1723-4369-95fa-dc79b14abb35",
+   "uuid": "a7c15e9d-b709-4b07-b485-3d7fdc503e04",
    "extra": {},
    "nc": []
   },
@@ -1093,7 +1093,7 @@
    "nets": {
     "1": "VBUS"
    },
-   "uuid": "08144622-9a02-487c-b88b-4524ab187e2e",
+   "uuid": "ce48f81b-eefc-409a-b61c-0a9100f03d40",
    "extra": {},
    "nc": []
   },
@@ -1109,7 +1109,7 @@
    "nets": {
     "1": "VIN_B"
    },
-   "uuid": "c94275ea-6ebc-477a-b5c7-ba73c2ad563d",
+   "uuid": "7b1a6be3-fe40-43a2-9bdb-e4ebabc04bee",
    "extra": {},
    "nc": []
   }

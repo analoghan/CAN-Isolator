@@ -1,5 +1,5 @@
 // Gateway7Test - bench bring-up test for a new Gateway7 board (DTM4 CAN Gateway 7
-// rev C, ESP32-C6-MINI-1U-H4). CAN0 = Port 1, CAN1 = Ports 2-6.
+// rev C1, ESP32-C6-MINI-1U-H4). CAN0 = Port 1, CAN1 = Ports 2-6.
 //
 // BENCH ONLY. The tests transmit, and they run by themselves at power-up: don't
 // connect the board to a car while this firmware is on it.

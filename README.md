@@ -75,7 +75,7 @@ The isolator splits the network in two:
 ## Quick start
 
 **You need:**
-- a [Gateway7](Gateway7) board (DTM4 CAN Gateway 7, rev C)
+- a [Gateway7](Gateway7) board (DTM4 CAN Gateway 7, rev C1)
 - a USB-C data cable
 - Chrome or Edge on a Mac, Windows or Linux computer
 
@@ -84,7 +84,7 @@ The isolator splits the network in two:
    cd CanIsolatorC6
    pio run -t upload
    ```
-   Do this before closing the housing: the BOOT and RESET buttons are inside. Later updates are done from the config tool (**More… → Update firmware…**, then pick `Firmware/CanIsolatorC6-<version>.bin`).
+   It's easiest before closing the housing; BOOT and RESET are then behind two pin holes in the bottom. Later updates are done from the config tool (**More… → Update firmware…**, then pick `Firmware/CanIsolatorC6-<version>.bin`).
 2. **Open the config tool:** double-click `ConfigTool/Open Config Tool.command` (Mac) or `ConfigTool/Open Config Tool.bat` (Windows), or open `ConfigTool/index.html` in Chrome or Edge.
 3. **Connect:** click **Connect** and pick *USB JTAG/serial debug unit* (on Windows, *USB Serial Device (COM…)*).
 
@@ -105,7 +105,7 @@ The isolator splits the network in two:
 **[Gateway7](Gateway7)** is the board this project runs on: six DTM 4-pin ports (one on the first bus, five on the second), an ESP32-C6, switchable termination, 12 V or USB power, and a printable housing. The folder has the KiCad project, manufacturing files, housing models, and the [build and first power-up guide](Gateway7/README.md).
 
 > [!NOTE]
-> Gateway7 rev C is the planned production design and **hasn't been tested yet**. Firmware 2.9.0, which adds its termination control, hasn't been run on hardware either.
+> Gateway7 rev C1 is the planned production design and **hasn't been tested yet**. Firmware 2.9.0, which adds its termination control, hasn't been run on hardware either.
 
 ## Using it: the essentials
 
@@ -189,7 +189,7 @@ Settings from before firmware 2.7 used a separate Buttons tab; **Transforms → 
   <img src="docs/images/screen-review.png" width="560" alt="Review dialog listing the changes before they are applied">
 
 - **More… → Board: go back to saved settings** undoes unsaved changes instantly.
-- **No computer?** Open the housing and hold BOOT for 3 s while running to erase the saved settings and restart on the defaults. Don't hold BOOT at power-up: that enters flashing mode.
+- **No computer?** Press BOOT (through its pin hole in the bottom of the housing) and hold it for 3 s while running to erase the saved settings and restart on the defaults. Don't hold BOOT at power-up: that enters flashing mode.
 - Back up with **More… → Export settings** (routes, transforms, generated frames and saved signals).
 </details>
 

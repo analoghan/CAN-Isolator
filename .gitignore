@@ -19,6 +19,7 @@ node_modules/
 *.kicad_prl
 *.kicad_pcb.*.bak
 gw7_new.ses
+Gateway7/b.stl
 *.lck
 *-backups/
 fp-info-cache

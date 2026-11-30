@@ -1,7 +1,7 @@
 // CanIsolatorC6.ino
 // Two-bus CAN isolator / gateway for the ESP32-C6 (two on-chip TWAI
 // controllers, two CAN transceivers), for the Gateway7 board:
-//   - DTM4 CAN Gateway 7, rev C (ESP32-C6-MINI-1U-H4), see ../Gateway7
+//   - DTM4 CAN Gateway 7, rev C1 (ESP32-C6-MINI-1U-H4), see ../Gateway7
 //   - still runs on the deprecated CANipulator (ESP32-C6-WROOM-1U)
 // Originally ported from the Teensy 4.x / FlexCAN_T4 version (deprecated;
 // see the git tag "teensy-final").

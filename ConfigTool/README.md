@@ -24,7 +24,7 @@ There's nothing to install.
 | More… → Export / Import | Back up your settings to a `.json` file, or load them from one. Import also works offline. |
 
 - Bit rate and connector-swap changes take effect after Save plus a restart. Everything else applies immediately.
-- **Factory reset without a computer:** open the housing and hold BOOT for 3 s while the isolator is running. The LED flashes white,
+- **Factory reset without a computer:** press BOOT through its pin hole in the bottom of the housing and hold it for 3 s while the isolator is running. The LED flashes white,
   the saved settings are erased, and the board restarts on the defaults compiled into the firmware.
 - Don't hold BOOT while powering up: that enters flashing mode instead.
 

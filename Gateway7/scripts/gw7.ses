@@ -104,7 +104,7 @@
       (place J7 1333000 -80000 back 90)
     )
     (component Diode_SMD:D_SMB
-      (place D3 410000 -105000 back 0)
+      (place D3 366000 -104000 back 270)
     )
     (component "LED_SMD:LED_SK6812MINI-E_3.2x2.8mm_P1.5mm_ReverseMount"
       (place LED1 1176000 -118000 back 180)
@@ -1247,13 +1247,6 @@
         (wire
           (path B.Cu 5000
             434000 -110005
-            431500 -107505
-            431500 -105000
-          )
-        )
-        (wire
-          (path B.Cu 5000
-            434000 -110005
             434000 -55000
           )
           (type protect)
@@ -1330,9 +1323,16 @@
       )
       (net VIN_F
         (wire
-          (path B.Cu 5000
+          (path B.Cu 8000
             367875 -155000
-            383500 -155000
+            386000 -155000
+          )
+        )
+        (wire
+          (path B.Cu 8000
+            367875 -155000
+            367875 -125500
+            366000 -125500
           )
         )
       )

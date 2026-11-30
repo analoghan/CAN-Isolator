@@ -178,7 +178,7 @@
 		)
 		(embedded_fonts no)
 	)
-	(symbol "MAX3051"
+	(symbol "TCAN3414"
 		(exclude_from_sim no)
 		(in_bom yes)
 		(on_board yes)
@@ -195,7 +195,7 @@
 				(justify left)
 			)
 		)
-		(property "Value" "MAX3051"
+		(property "Value" "TCAN3414"
 			(at 2.54 8.89 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -218,7 +218,7 @@
 				)
 			)
 		)
-		(property "Datasheet" "https://www.analog.com/media/en/technical-documentation/data-sheets/max3051.pdf"
+		(property "Datasheet" "https://www.ti.com/lit/ds/symlink/tcan3414.pdf"
 			(at 0 0 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -229,7 +229,7 @@
 				)
 			)
 		)
-		(property "Description" "+3.3V 1Mbps CAN transceiver, RS: low=high-speed, resistor=slope, high=standby; SHDN high=shutdown, SOIC-8"
+		(property "Description" "3.3V CAN FD transceiver, +-58V bus fault, STB: low=normal, high=standby; SHDN high=shutdown, SOIC-8"
 			(at 0 0 0)
 			(show_name no)
 			(do_not_autoplace no)
@@ -262,7 +262,7 @@
 				)
 			)
 		)
-		(symbol "MAX3051_0_1"
+		(symbol "TCAN3414_0_1"
 			(rectangle
 				(start -10.16 7.62)
 				(end 10.16 -7.62)
@@ -275,7 +275,7 @@
 				)
 			)
 		)
-		(symbol "MAX3051_1_1"
+		(symbol "TCAN3414_1_1"
 			(pin input line
 				(at -12.7 5.08 0)
 				(length 2.54)
@@ -405,7 +405,7 @@
 			(pin input line
 				(at -12.7 -5.08 0)
 				(length 2.54)
-				(name "RS"
+				(name "STB"
 					(effects
 						(font
 							(size 1.27 1.27)

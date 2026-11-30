@@ -1,4 +1,4 @@
-# Shared helpers for gen_pcb7.py (rev C). Run under KiCad's bundled python.
+# Shared helpers for gen_pcb7.py (rev C1). Run under KiCad's bundled python.
 import json, os, pcbnew
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -66,8 +66,13 @@ class Board:
         new = pcbnew.FOOTPRINT(dtm[-1]); b.Add(new)
         new.SetPosition(V(pcbnew.ToMM(dtm[-1].GetPosition().x) + 20.3, pcbnew.ToMM(dtm[-1].GetPosition().y)))
         dtm.append(new)
-        for k, f in enumerate(dtm):
+        pos = [f.GetPosition() for f in dtm]
+        for f in dtm: b.Remove(f)
+        for k, at in enumerate(pos):
+            f = io.FootprintLoad(G + 'Gateway.pretty', 'DTM4_CABUS_Pin_Footprint')
             f.SetFPID(pcbnew.LIB_ID('Gateway', 'DTM4_CABUS_Pin_Footprint'))
+            b.Add(f); f.SetPosition(at)
+            f.Reference().SetVisible(False); f.Value().SetVisible(False)
             self._link(f, 'J%d' % (k + 1), pcbnew.FP_THROUGH_HOLE | pcbnew.FP_EXCLUDE_FROM_POS_FILES | pcbnew.FP_EXCLUDE_FROM_BOM)
         return [self.pads('J%d' % (k + 1)) for k in range(6)]
 

@@ -5,13 +5,13 @@
       "Application": "Pcbnew",
       "Version": "10.0.8"
     },
-    "CreationDate": "2026-11-27T12:34:59-05:00"
+    "CreationDate": "2026-11-29T20:10:09-05:00"
   },
   "GeneralSpecs": {
     "ProjectId": {
       "Name": "DTM4CanGateway7",
       "GUID": "44544d34-4361-46e4-9761-746577617937",
-      "Revision": "rev?"
+      "Revision": "C1"
     },
     "Size": {
       "X": 125.1,

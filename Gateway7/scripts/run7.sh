@@ -1,7 +1,7 @@
 #!/bin/sh
-# Rebuilds the rev C board: place + pre-route -> routing -> pours/stitching -> checks.
+# Rebuilds the rev C1 board: place + pre-route -> routing -> pours/stitching -> checks.
 #
-#   ./run7.sh                          use the saved routing (gw7.ses): gives the rev C board
+#   ./run7.sh                          use the saved routing (gw7.ses): gives the rev C1 board
 #   FR=/folder ./run7.sh --reroute     autoroute again with freerouting-1.9.0.jar from that folder (needs Java).
 #                                      Gives a DIFFERENT board each time. Kept as gw7_new.ses, gw7.ses isn't touched.
 #

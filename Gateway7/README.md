@@ -1,37 +1,40 @@
 # Gateway7 hardware
 
-**DTM4 CAN Gateway 7, rev C**: the CAN Isolator board, with six DTM 4-pin ports, an ESP32-C6, two CAN transceivers, switchable 120 Ω termination and a 3D-printed housing.
+**DTM4 CAN Gateway 7, rev C1**: the CAN Isolator board, with six DTM 4-pin ports, an ESP32-C6, two CAN transceivers, switchable 120 Ω termination and a 3D-printed housing.
 
 > [!IMPORTANT]
-> Rev C has [known issues](#known-issues). It is the planned production design. It passes KiCad's checks, but **it hasn't been tested on real hardware yet**. Work through [First power-up](#first-power-up) before connecting it to a car.
+> Rev C1 is the build to order. It passes KiCad's checks, but **it hasn't been tested on real hardware yet**. Order a small batch first, and work through [First power-up](#first-power-up) before connecting it to a car. Don't order rev C (the first published files): see below.
 
 <p align="center"><img src="../docs/images/gateway7-housing.png" width="640" alt="Gateway7 housing with six DTM ports"></p>
 
-## Known issues
+## What changed from rev C
 
-Open points on rev C, found in a design review. **Read them before ordering boards.**
+| Rev C issue | Rev C1 |
+|---|---|
+| CAN shorted to 12 V could destroy the MAX3051 | **TCAN3414DR**: ±58 V on the CAN pins (TI absolute maximum). Same pinout and control polarity, so the firmware is unchanged |
+| A 12 V surge could reach USB through D2 (40 V) | D2 is a **60 V** PMEG6010ELR, above the TVS's 53 V clamp. Its low drop keeps the USB-powered supply above the regulator's 4 V minimum |
+| D1 took the full negative spike | The TVS is now **bidirectional (SMBJ33CA) and ahead of D1**, right after the fuse. D1 is a **100 V** AEC-Q101 PMEG10010ELR-Q |
+| BOOT and RESET out of reach | 2.6 mm pin holes in the tray, and both buttons are labelled on the board |
+| Housing center unsupported | The four blind holes now take M2 inserts, with screw holes in the tray |
+| DTM pin numbers unclear | Pad numbers are the real DTM cavities, printed beside every pin with the port number |
+| **JLC placement rotations** | Rev C's placement file used KiCad's raw angles. JLC reads bottom-side angles as 180° − angle, so most polarized parts would have been turned around. Fixed |
 
-| # | Issue | Suggested action |
-|---|---|---|
-| 1 | **CAN shorted to 12 V.** Analog Devices describes the MAX3051 as for designs that don't need ISO 11898's automotive fault protection. A CAN line shorted to battery could destroy it, and the PESD2CAN doesn't prevent that. | Check the datasheet limits. Consider a fault-protected 3.3 V transceiver (a different pinout means re-routing). |
-| 2 | **12 V surge reaching USB.** D2 (B5819W, a 40 V type) blocks the 12 V supply from USB, but the 33 V TVS can let that supply rise above 40 V in a large surge. | Use a 60–100 V Schottky for D2. Until then, don't connect a computer while the car's electrical system is being cranked, jumped or charged. |
-| 3 | **Negative spikes.** The TVS is after D1 (also 40 V), so D1 takes the full reverse voltage of a negative spike. | Use a higher-voltage D1, or add protection ahead of it. |
-| 4 | **BOOT and RESET** can't be reached with the housing closed. | Flash before closing, or add access holes. |
-| 5 | **Housing center.** Four blind 3 mm holes under the top have nothing to meet in the tray. | Use the four corner screws, or add matching holes to the tray. |
-| 6 | **DTM pin numbers.** The footprint's internal pad names don't match the nets (the silkscreen labels do). | Meter the first board: see [Ports and buses](#ports-and-buses). |
-| 7 | **The ports' 12 V rail** has no fuse on the board, and its current capacity is untested. | Fuse or current-limit the supply. |
+## Known limits
 
-Items 1–3 were judged partly from typical part ratings. Confirm them against the exact parts' datasheets.
+- **The ports' 12 V rail has no fuse, by design:** it's fed from a PDM or fuse upstream. The board is marked **5 A maximum** (2 mm of 2 oz copper, calculated for under 10 °C rise, not measured).
+- **CAN surge clamps (PESD2CAN) stand off 24 V.** A CAN line held above that, such as shorted to a 24 V jump start, overloads them.
+- **Temperature:** the termination relays (CPC1017N) are rated to 85 °C, the lowest on the board found so far.
+- **The status LED** runs from 3.3 V. WS2812-type parts are often specified from about 3.5 V up, so check its color and brightness on the first board.
 
 ## Overview
 
 | | |
 |---|---|
 | Processor | ESP32-C6-MINI-1U-H4 (4 MB flash, 105 °C part) |
-| CAN | 2 × MAX3051, PESD2CAN protection on each bus |
+| CAN | 2 × TCAN3414 (±58 V bus fault), PESD2CAN protection on each bus |
 | Ports | 6 × DTM04 4-pin: Port 1 = CAN0, Ports 2–6 = CAN1 (one bus, wired in parallel) |
 | Termination | 120 Ω nominal per bus (110 Ω + relay), switched by firmware 2.9 or newer, off by default |
-| Logic supply | From the ports' 12 V: 500 mA fuse, reverse-blocking diode, 33 V TVS, LMR16006Y-Q1 buck to 3.3 V. USB can power the logic on its own |
+| Logic supply | From the ports' 12 V: 500 mA fuse, bidirectional 33 V TVS, reverse-blocking diode, LMR16006Y-Q1 buck to 3.3 V. USB can power the logic on its own |
 | USB-C | Settings and firmware, on the end next to Port 6 |
 | Board | 125 × 33.2 mm, 2 layers, 1.6 mm, **2 oz copper**; all assembled parts on the bottom |
 | Housing | 159 × 46 × 35 mm including mounting ears and ports |
@@ -45,12 +48,19 @@ Items 1–3 were judged partly from typical part ratings. Confirm them against t
 
 If the five-port side should be the chassis side, use **Bus settings → Connectors → Swapped**, save and restart.
 
-Every port has the same four contacts, marked on the top of the board: **CAN−** (CAN-L), **CAN+** (CAN-H), **12V** and **GND**.
+Every port has the same four contacts, marked on the top of the board with the DTM cavity number:
 
-- Go by these markings. The pad names inside the KiCad footprint ("+12v", "GND"…) are left over from an earlier design and don't match the nets.
-- **Check the DTM cavity numbers with a meter on your first assembled board.** Other makers' devices may number them differently, and a swapped pair can put 12 V on CAN.
+| DTM cavity | Signal |
+|---|---|
+| 1 | +12 V |
+| 2 | GND |
+| 3 | CAN+ (CAN-H) |
+| 4 | CAN− (CAN-L) |
+
+- This is **Haltech's** order. **Link and AEM swap 3 and 4. MoTeC differs between products** (the LTC has battery − on 1 and battery + on 4). Check each device's pinout before plugging it in: a wrong match can put 12 V on CAN.
+- The cavity numbers come from Link's and Haltech's connector drawings and the latch position in the housing. Confirm them with a plug and a meter on the first board.
 - The buses are separate networks, but all six ports **share 12 V and GND**. This is not galvanic isolation.
-- The ports' 12 V rail has no fuse on this board: F1 protects only the logic. Feed it from a fused or current-limited supply. Its current capacity hasn't been tested.
+- The ports' 12 V rail has no fuse on this board: F1 protects only the logic. Feed it from a PDM channel or fuse of **5 A or less**.
 - USB doesn't power the ports.
 
 ## Termination
@@ -67,11 +77,16 @@ Everything for JLCPCB is in [`fab/`](fab):
 
 | File | Use |
 |---|---|
-| `DTM4CanGateway7_rC_JLC.zip` | Gerbers and drill files |
-| `DTM4CanGateway7_rC_BOM_JLC.csv` | Parts list with LCSC numbers (45 parts; the DTM contacts aren't included) |
-| `DTM4CanGateway7_rC_CPL_JLC.csv` | Placement |
+| `DTM4CanGateway7_rC1_JLC.zip` | Gerbers and drill files |
+| `DTM4CanGateway7_rC1_BOM_JLC.csv` | Parts list with LCSC numbers (45 parts; the DTM contacts aren't included) |
+| `DTM4CanGateway7_rC1_CPL_JLC.csv` | Placement |
+| [`DTM4CanGateway7_rC1_pin1_map.svg`](fab/DTM4CanGateway7_rC1_pin1_map.svg) | Where pin 1 goes on every part, to compare with JLC's preview |
 
-Choose 2 layers, 1.6 mm, **2 oz outer copper** and assembly on the **bottom** side. Check the part rotations in the preview, especially U1–U5, K1/K2, the diodes and LED1, and check that every part is in stock.
+1. Upload the zip. Choose **2 layers, 1.6 mm, 2 oz outer copper**, and solder mask any color. Leave *Remove order number* to your preference.
+2. Turn on **PCB Assembly**, side **Bottom**. The board is FR-4 with parts on one side, so Economic assembly may be offered. Let JLC's page decide: the ESP32 module can require Standard.
+3. Upload the parts list and the placement file. All 27 part types were in stock at JLC on 2026-11-29 (15 are Extended parts, which carry a loading fee each). The lowest stocks were the 500 mA fuse (C845147), LMR16006Y (C544521), ESP32 module (C20627095) and PMEG6010ELR (C179432).
+4. **In the placement preview, compare every part marked red with the pin-1 map.** Look hardest at **U1, U5, D5, D6** (the published JLC correction tables disagree on SOT-23), **J7** (USB-C: the opening must face the board edge), **K1, K2, U2 and LED1** (no confirmed correction). Turn any that are wrong in the preview.
+5. Add the remark *"Please confirm part polarity with me before production"*, and answer their questions from the pin-1 map.
 
 The six sets of DTM contacts aren't in the parts list. You need 24 pins; the Open CAN Bus Hub uses TE 0460-202-20141.
 
@@ -86,16 +101,16 @@ Print in a heat-resistant material such as ASA. Print a trial of one port first 
 
 <p align="center"><img src="../docs/images/gateway7-exploded.png" width="640" alt="Exploded view: top, board, tray"></p>
 
-### 3. Flash it before closing the housing
+### 3. Flash it
 
 Connect USB-C and run `pio run -t upload` in [`CanIsolatorC6/`](../CanIsolatorC6). A blank board needs this once: the `.bin` files in `Firmware/` are only for later updates from the config tool.
 
-If the computer doesn't see the board, hold BOOT, press and release RESET, then release BOOT. **Both buttons are inside the closed housing**, so do this first.
+If the computer doesn't see the board, hold BOOT, press and release RESET, then release BOOT. With the housing closed, press them with a thin **non-metallic** pin through the two holes in the bottom of the tray: BOOT is the one nearer the middle, RESET nearer the edge.
 
 ### 4. Assemble
 
 1. Fit the 24 pins through the top using a DTM plug to align them, then solder them on the bottom of the board. Don't overheat the plug. Trim the tails: the tray leaves 4.4 mm below the board.
-2. Put heat-set inserts in the tray's four 4.1 mm corner holes. The top's 3.4 mm holes suit M3 screws. Choose the screw length to suit your inserts.
+2. Put M3 heat-set inserts in the tray's four 4.1 mm corner holes, and M2 ones (3.2 mm OD × 4 mm) in the four 3 mm holes under the top. The corners take M3 screws from above (length to suit your inserts), the center takes **M2 × 10** socket heads from below, recessed into the tray.
 3. Seat the board on the tray's ledge, parts facing down, with USB-C in its opening and the LED under the 3.2 mm window.
 4. Fit the top. Mount it by the two 6.4 mm holes, 143 mm apart.
 
@@ -112,14 +127,14 @@ The [`Gateway7Test/`](../Gateway7Test) firmware automates much of this: `cd Gate
 
 ## Status LED and buttons
 
-The LED (GPIO8) shows through the window in the top; its colors are in the [user guide](../docs/USER-GUIDE.md). BOOT (hold 3 s while running = erase settings) and RESET need the housing open. With it closed, use **More…** in the config tool instead.
+The LED (GPIO8) shows through the window in the top; its colors are in the [user guide](../docs/USER-GUIDE.md). BOOT (hold 3 s while running = erase settings) and RESET are reached through the two pin holes in the bottom of the tray.
 
 ## Pin map
 
 | Function | CAN0 (Port 1) | CAN1 (Ports 2–6) |
 |---|---|---|
 | TX / RX | GPIO17 / GPIO16 | GPIO19 / GPIO18 |
-| RS (low = active) | GPIO0 | GPIO1 |
+| Standby (low = active) | GPIO0 | GPIO1 |
 | Shutdown (low = active) | GPIO3 | GPIO2 |
 | Termination (high = on) | GPIO20 | GPIO21 |
 
@@ -131,11 +146,11 @@ LED GPIO8, BOOT GPIO9, USB GPIO12/13. Wi-Fi and Bluetooth aren't used. The modul
 |---|---|
 | `DTM4CanGateway7.kicad_pro` / `_sch` / `_pcb` | KiCad 10 project: **the design source** |
 | `Gateway7.kicad_sym`, `Gateway.pretty/` | Symbols and footprints used |
-| [`review/schematic_revC.pdf`](review/schematic_revC.pdf) | Schematic to read without KiCad |
+| [`review/schematic_revC1.pdf`](review/schematic_revC1.pdf) | Schematic to read without KiCad |
 | `3d/DTM4CanGateway7.step` | 3D model of the board (the ESP32 module has no 3D model) |
 | `GW7_Top.stl`, `GW7_Tray.stl` | Housing |
 | `fab/` | Manufacturing files |
-| `scripts/` | Generators used to make rev C: see [below](#regenerating-the-board) |
+| `scripts/` | Generators used to make rev C1: see [below](#regenerating-the-board) |
 
 <p align="center">
   <img src="../docs/images/gateway7-top.png" width="700" alt="Board, top: six groups of four DTM contacts"><br>
@@ -154,8 +169,8 @@ cd Gateway7/scripts
 ```
 
 - It **overwrites the board, including edits made in KiCad**. The old board is kept beside it as a dated `.bak`. Close the board in KiCad first.
-- It uses the saved routing (`gw7.ses`) and gives the same footprints and copper as rev C (the Gerber files list apertures in a different order, so compare shapes, not bytes). It ends with a check and stops with an error on DRC errors, unconnected items or schematic mismatches.
-- `FR=/folder ./run7.sh --reroute` autoroutes again. It needs Java and `freerouting-1.9.0.jar` from [Freerouting's releases](https://github.com/freerouting/freerouting/releases/tag/v1.9.0). **The result differs each time** and often needs fixing by hand. You need it if parts move or connections change, because the saved routing fits only this layout.
+- It uses the saved routing (`gw7.ses`) and gives the same footprints and copper as rev C1 (the Gerber files list apertures in a different order, so compare shapes, not bytes). It ends with a check and stops with an error on DRC errors, unconnected items or schematic mismatches.
+- `FR=/folder ./run7.sh --reroute` autoroutes again. It needs Java and `freerouting-1.9.0.jar` from [Freerouting's releases](https://github.com/freerouting/freerouting/releases/tag/v1.9.0). **The result differs each time** and often needs fixing by hand. You need it if parts move or connections change, because the saved routing fits only this layout (it also stores part positions, so moving a part in `gen_pcb7.py` alone has no effect).
 - `gen_sch7.py` **overwrites the schematic** and gives every symbol a new ID, so rebuild the board after it.
 
 | File | What it is |
@@ -163,9 +178,10 @@ cd Gateway7/scripts
 | `gen_sch7.py` → `gen_parts7.json` | Writes the schematic and the parts list the board generator reads |
 | `x5_base.kicad_pcb` | Starting board with the DTM footprints |
 | `gen_pcb7.py`, `pcb7_lib.py` | Placement and hand-routed connections |
-| `gw7.ses` | Saved routing for rev C |
+| `gw7.ses` | Saved routing for rev C1 |
 | `finish_pcb7.py` | Imports the routing, adds ground pours, stitching and labels |
-| `make_fab7.sh`, `bom_cpl7.py` | Gerbers, drill files, parts list and placement |
+| `make_fab7.sh`, `bom_cpl7.py`, `pin1_map.py` | Gerbers, drill files, parts list, placement and pin-1 map |
+| `housing_c1.py`, `housing_src/` | Makes the rev C1 housing from the rev C STL files (needs `trimesh` and `manifold3d`) |
 
 If you change a part's value in KiCad, change it in `gen_sch7.py` and `gen_parts7.json` too, or the next rebuild puts the old value back.
 

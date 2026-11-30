@@ -1,4 +1,4 @@
-# Build DTM4CanGateway7.kicad_pcb (rev C): 6 vertical DTM04 ports + integrated ESP32-C6 dual CAN.
+# Build DTM4CanGateway7.kicad_pcb (rev C1): 6 vertical DTM04 ports + integrated ESP32-C6 dual CAN.
 # All SMD parts on the BOTTOM side (top stays flat against the housing). 2 layers, 2 oz.
 # Run:  /Applications/KiCad/KiCad.app/Contents/Frameworks/Python.framework/Versions/Current/bin/python3 gen_pcb7.py [place]
 import sys
@@ -10,7 +10,7 @@ bd = Board(); b = bd.b; bd.setup_rules()
 trk, via = bd.trk, bd.via
 
 X0, Y0, X1, Y1 = 12.0, 0.5, 137.0, 33.71           # board outline (rev B was y 12.6..33.71)
-pin = bd.dtm_ports()                               # J1..J6 pads: 1 CAN L, 2 CAN H, 3 GND, 4 +12V
+pin = bd.dtm_ports()                               # J1..J6 pads (DTM cavities): 1 +12V, 2 GND, 3 CAN H, 4 CAN L
 
 # ------------------------------------------------------------------ placement (bottom side)
 P = {}
@@ -32,7 +32,7 @@ pl('U4', 84.0, 11.6, 180); pl('C11', 88.4, 11.6, 90)
 # buck (moved left): +12V tap -> F1 -> D1 -> VIN_L (D3 TVS, C13) -> FB1 -> VIN_B (C1, C2) -> U1 -> SW (D4 catch, L1) -> +3V3 (C4, C5)
 pl('F1', 36.0, 15.5, 0)
 pl('D1', 40.0, 15.5, 180)
-pl('D3', 41.0, 10.5, 180)
+pl('D3', 36.6, 10.4, 90)                                   # TVS right at the F1 / D1 node
 pl('C13', 41.5, 5.5, 180)
 pl('FB1', 45.6, 5.5, 0)
 pl('C1', 50.0, 5.5, 180)
@@ -73,8 +73,8 @@ def lk(fn, *a, **k):
     n0 = len(list(b.GetTracks())); fn(*a, **k)
     for t in list(b.GetTracks())[n0:]: t.SetLocked(True)
 YT = 17.4                                          # +12V trunk (top), 2 mm
-lk(trk, [pin[0]['4'], (pin[0]['4'][0], YT), (pin[5]['4'][0], YT), pin[5]['4']], 2.0, F, '+12V')
-for k in range(1, 5): lk(trk, [(pin[k]['4'][0], YT), pin[k]['4']], 2.0, F, '+12V')
+lk(trk, [pin[0]['1'], (pin[0]['1'][0], YT), (pin[5]['1'][0], YT), pin[5]['1']], 2.0, F, '+12V')
+for k in range(1, 5): lk(trk, [(pin[k]['1'][0], YT), pin[k]['1']], 2.0, F, '+12V')
 # logic tap: trunk -> via -> F1 pad 1 (bottom)
 lk(via, P['F1']['1'][0], YT, '+12V', 0.8, 0.4)
 lk(trk, [(P['F1']['1'][0], YT), P['F1']['1']], 0.6, B, '+12V')
@@ -83,16 +83,16 @@ lk(trk, [(P['F1']['1'][0], YT), P['F1']['1']], 0.6, B, '+12V')
 # H stubs go straight up to pin 2 (bottom row); L stubs hop to the top layer and pass left of pin 2 up to pin 1.
 YH, YL = 29.0, 29.8
 XH, XLr = 77.8, 78.7                               # U4 risers in the J3-J4 gap, tied straight to J4's pins
-lk(trk, [(pin[1]['2'][0], YH), (pin[5]['2'][0], YH)], 0.3, B, 'CANB_H')
-lk(trk, [(pin[1]['1'][0] - 2.4, YL), (pin[5]['1'][0] - 2.4, YL)], 0.3, B, 'CANB_L')
+lk(trk, [(pin[1]['3'][0], YH), (pin[5]['3'][0], YH)], 0.3, B, 'CANB_H')
+lk(trk, [(pin[1]['4'][0] - 2.4, YL), (pin[5]['4'][0] - 2.4, YL)], 0.3, B, 'CANB_L')
 for k in range(1, 6):
-    lk(trk, [(pin[k]['2'][0], YH), pin[k]['2']], 0.3, B, 'CANB_H')
-    xs = pin[k]['1'][0] - 2.4
+    lk(trk, [(pin[k]['3'][0], YH), pin[k]['3']], 0.3, B, 'CANB_H')
+    xs = pin[k]['4'][0] - 2.4
     lk(via, xs, YL, 'CANB_L')
-    lk(trk, [(xs, YL), (xs, pin[k]['1'][1]), pin[k]['1']], 0.3, F, 'CANB_L')
+    lk(trk, [(xs, YL), (xs, pin[k]['4'][1]), pin[k]['4']], 0.3, F, 'CANB_L')
 u4 = P['U4']                                       # 7 CANH, 6 CANL on its left side
-lk(trk, [u4['7'], (XH, u4['7'][1]), (XH, pin[3]['2'][1]), pin[3]['2']], 0.3, B, 'CANB_H')
-lk(trk, [u4['6'], (XLr, u4['6'][1]), (XLr, pin[3]['1'][1]), pin[3]['1']], 0.3, B, 'CANB_L')
+lk(trk, [u4['7'], (XH, u4['7'][1]), (XH, pin[3]['3'][1]), pin[3]['3']], 0.3, B, 'CANB_H')
+lk(trk, [u4['6'], (XLr, u4['6'][1]), (XLr, pin[3]['4'][1]), pin[3]['4']], 0.3, B, 'CANB_L')
 
 # bus A pair: U3 -> top layer along the back edge -> R1 / JP1 -> port 1 (J1)
 u3 = P['U3']                                       # 7 CANH, 6 CANL
@@ -102,8 +102,8 @@ lk(trk, [u3['6'], (XV, u3['6'][1])], 0.3, B, 'CANA_L'); lk(via, XV, u3['6'][1], 
 xr1 = P['R1']['1'][0]; xjp = 25.2                  # R1 pad 1 = CANA_H (bottom SMD); L drops straight to port 1
 lk(trk, [(XV, u3['7'][1]), (XV, YHa), (xr1, YHa), (xr1, P['R1']['1'][1] - 1.5)], 0.3, F, 'CANA_H')
 lk(via, xr1, P['R1']['1'][1] - 1.5, 'CANA_H'); lk(trk, [(xr1, P['R1']['1'][1] - 1.5), P['R1']['1']], 0.3, B, 'CANA_H')
-lk(trk, [(xr1, P['R1']['1'][1] - 1.5), (xr1, pin[0]['2'][1]), pin[0]['2']], 0.3, F, 'CANA_H')
-lk(trk, [(XV, u3['6'][1]), (XV - 0.8, u3['6'][1]), (XV - 0.8, YLa), (xjp, YLa), (xjp, 19.5), pin[0]['1']], 0.3, F, 'CANA_L')
+lk(trk, [(xr1, P['R1']['1'][1] - 1.5), (xr1, pin[0]['3'][1]), pin[0]['3']], 0.3, F, 'CANA_H')
+lk(trk, [(XV, u3['6'][1]), (XV - 0.8, u3['6'][1]), (XV - 0.8, YLa), (xjp, YLa), (xjp, 19.5), pin[0]['4']], 0.3, F, 'CANA_L')
 
 # +3V3 backbone (top layer): buck output (C5) + feedback divider top (R3) -> module pin 3 / C6
 def padnet(ref, net):
@@ -125,12 +125,13 @@ lk(trk, [c3cb, (u1['1'][0], c3cb[1] + 0.8), u1['1']], 0.25, B, 'BUCK_CB')
 lk(trk, [d4k, (l1['1'][0] + 0.3, d4k[1] - 0.7), (l1['1'][0] + 0.3, l1['1'][1] + 1.6)], 0.6, B, 'BUCK_SW')
 
 # VIN_L: USB OR diode (D2, right end) -> top-layer feed just inside the +12V trunk -> buck input node
-d2k = padnet('D2', 'VIN_L'); d1k = padnet('D1', 'VIN_L'); d3k = padnet('D3', 'VIN_L'); c13 = padnet('C13', 'VIN_L'); fb1 = padnet('FB1', 'VIN_L')
-YV = 15.7; xn = d3k[0] + 0.25
+d2k = padnet('D2', 'VIN_L'); d1k = padnet('D1', 'VIN_L'); d3f = padnet('D3', 'VIN_F'); f1o = padnet('F1', 'VIN_F'); d1a = padnet('D1', 'VIN_F'); c13 = padnet('C13', 'VIN_L'); fb1 = padnet('FB1', 'VIN_L')
+YV = 15.7; xn = 43.4
 lk(trk, [d2k, (d2k[0], YV)], 0.5, B, 'VIN_L'); lk(via, d2k[0], YV, 'VIN_L')
 lk(trk, [(d2k[0], YV), (xn, YV)], 0.5, F, 'VIN_L'); lk(via, xn, YV, 'VIN_L')
 lk(trk, [d1k, (xn, d1k[1]), (xn, YV)], 0.5, B, 'VIN_L')
-lk(trk, [(xn, d1k[1]), (xn, d3k[1]), (xn, c13[1]), c13, fb1], 0.5, B, 'VIN_L')
+lk(trk, [(xn, d1k[1]), (xn, c13[1]), c13, fb1], 0.5, B, 'VIN_L')
+lk(trk, [f1o, d1a], 0.8, B, 'VIN_F'); lk(trk, [f1o, (f1o[0], d3f[1]), d3f], 0.8, B, 'VIN_F')
 
 # USB-C: tie the two VBUS pin pairs together through the top layer
 vb = sorted({v for k, v in P['J7'].items() if not k.endswith('*') and bd.parts['J7']['nets'].get(k) == 'VBUS'}, key=lambda t: t[1])

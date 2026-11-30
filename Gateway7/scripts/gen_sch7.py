@@ -1,4 +1,4 @@
-# Rev C: DTM4 CAN Gateway 7 - 6 DTM ports + integrated ESP32-C6 dual-CAN.
+# Rev C1: DTM4 CAN Gateway 7 - 6 DTM ports + integrated ESP32-C6 dual-CAN.
 # Generates DTM4CanGateway7.kicad_sch (single sheet, global labels on every pin) and gen_parts7.json.
 import re, uuid, json, os
 
@@ -67,13 +67,13 @@ C1206 = 'Capacitor_SMD:C_1206_3216Metric'
 def R(ref, x, y, val, lcsc, n1, n2, fp=R0402): add(ref, 'Device', 'R', x, y, val, fp, lcsc, {'1': n1, '2': n2})
 def C(ref, x, y, val, lcsc, n1, n2='GND', fp=C0402): add(ref, 'Device', 'C', x, y, val, fp, lcsc, {'1': n1, '2': n2})
 
-# ---------------- DTM ports and termination (unchanged from rev B)
+# ---------------- DTM ports and termination. Pin numbers are the DTM cavity numbers: 1 +12V, 2 GND, 3 CAN H, 4 CAN L (Haltech order).
 DTM = 'Gateway:DTM4_CABUS_Pin_Footprint'
 add('J1', 'Connector_Generic', 'Conn_01x04', 30.48, 254.0, 'DTM04 port 1 (CAN0 / bus A)', DTM, '',
-    {'1': 'CANA_L', '2': 'CANA_H', '3': 'GND', '4': '+12V'})
+    {'1': '+12V', '2': 'GND', '3': 'CANA_H', '4': 'CANA_L'})
 for k in range(1, 6):
     add('J%d' % (k + 1), 'Connector_Generic', 'Conn_01x04', 30.48 + 25.4 * k, 254.0, 'DTM04 port %d (CAN1 / bus B)' % (k + 1), DTM, '',
-        {'1': 'CANB_L', '2': 'CANB_H', '3': 'GND', '4': '+12V'})
+        {'1': '+12V', '2': 'GND', '3': 'CANB_H', '4': 'CANB_L'})
 # Software-switched 120R termination (normally open): CAN H -> 110R -> CPC1017N (16R max) -> CAN L  = 118..126R when on.
 # Relay LED from a GPIO through 470R (~4.5 mA, JLC Basic part; CPC1017N wants >=3 mA above 60C, turns on at <=1 mA). GPIO20 = CAN0/port 1, GPIO21 = CAN1/ports 2-6.
 R1206 = 'Resistor_SMD:R_1206_3216Metric'
@@ -85,12 +85,12 @@ R('R2', 241.3, 254.0, '110R 1206', 'C17905', 'CANB_H', 'TERM_B', R1206)
 add('K2', 'Relay_SolidState', 'CPC1017N', 256.54, 254.0, 'CPC1017NTR', SSR, 'C81521', {'1': 'TERM_B_LED', '2': 'GND', '3': 'TERM_B', '4': 'CANB_L'}, {'MPN': 'IXYS CPC1017NTR'})
 R('R12', 241.3, 274.32, '470R', 'C25117', 'TERM_B_EN', 'TERM_B_LED')
 
-# ---------------- Logic power: +12V -> fuse -> Schottky OR (VBUS) -> TVS -> ferrite pi filter -> 2.1 MHz buck -> 3.3V
+# ---------------- Logic power: +12V -> fuse -> bidirectional TVS -> Schottky OR (VBUS) -> ferrite pi filter -> 2.1 MHz buck -> 3.3V
 # LMR16006Y-Q1: AEC-Q100, 4-40V operating / 65V transient, fixed 2.1 MHz (above the AM band). Asynchronous: D4 catch diode.
 add('F1', 'Device', 'Fuse', 30.48, 40.64, '500mA 63V', 'Fuse:Fuse_0603_1608Metric', 'C845147', {'1': '+12V', '2': 'VIN_F'}, {'MPN': 'S0603-S-0.5A'})
-add('D1', 'Device', 'D_Schottky', 48.26, 40.64, 'B5819W', 'Diode_SMD:D_SOD-123', 'C8598', {'1': 'VIN_L', '2': 'VIN_F'}, {'MPN': 'B5819W'})
-add('D2', 'Device', 'D_Schottky', 48.26, 55.88, 'B5819W', 'Diode_SMD:D_SOD-123', 'C8598', {'1': 'VIN_L', '2': 'VBUS'}, {'MPN': 'B5819W'})
-add('D3', 'Device', 'D_Zener', 63.5, 50.8, 'SMBJ33A', 'Diode_SMD:D_SMB', 'C353366', {'1': 'VIN_L', '2': 'GND'}, {'MPN': 'SMBJ33A'})
+add('D1', 'Device', 'D_Schottky', 48.26, 40.64, 'PMEG10010ELR-Q', 'Diode_SMD:Nexperia_CFP3_SOD-123W', 'C5361358', {'1': 'VIN_L', '2': 'VIN_F'}, {'MPN': 'Nexperia PMEG10010ELR-QX'})   # 100 V
+add('D2', 'Device', 'D_Schottky', 48.26, 55.88, 'PMEG6010ELR', 'Diode_SMD:Nexperia_CFP3_SOD-123W', 'C179432', {'1': 'VIN_L', '2': 'VBUS'}, {'MPN': 'Nexperia PMEG6010ELRX'})   # 60 V: above the TVS clamp, low drop from USB
+add('D3', 'Device', 'D_TVS', 63.5, 50.8, 'SMBJ33CA', 'Diode_SMD:D_SMB', 'C83325', {'1': 'VIN_F', '2': 'GND'}, {'MPN': 'Littelfuse SMBJ33CA'})   # bidirectional, ahead of D1: limits negative spikes too
 C('C13', 71.12, 50.8, '10uF 50V', 'C13585', 'VIN_L', fp=C1206)
 add('FB1', 'Device', 'FerriteBead', 78.74, 40.64, '600R@100MHz 500mA', 'Inductor_SMD:L_0805_2012Metric', 'C1017', {'1': 'VIN_L', '2': 'VIN_B'}, {'MPN': 'Sunlord GZ2012D601TF'})
 C('C1', 86.36, 50.8, '10uF 50V', 'C13585', 'VIN_B', fp=C1206)
@@ -130,13 +130,13 @@ add('LED1', 'LED', 'SK6812MINI-E', 203.2, 119.38, 'SK6812MINI-E', 'LED_SMD:LED_S
     {'3': '+3V3', '1': 'GND', '2': 'LED_DIN'}, {'MPN': 'SK6812MINI-E'}, nc=['4'])   # SK6812 symbol: 1 VSS, 2 DIN, 3 VDD, 4 DOUT
 C('C9', 220.98, 119.38, '100nF', 'C1525', '+3V3')
 
-# ---------------- CAN transceivers: MAX3051.
-# Pin 8 RS: low = high-speed (firmware drives it low), high = standby. Pin 5 SHDN: high = shutdown.
+# ---------------- CAN transceivers: TCAN3414 (3.3 V, +-58 V bus fault, pin-compatible with the MAX3051 of rev C).
+# Pin 8 STB: low = normal (firmware drives it low), high = standby; pulled up inside, so it starts in standby. Pin 5 SHDN: high = shutdown.
 for i, (ref, x, bus, cref) in enumerate([('U3', 165.1, 'A', 'C10'), ('U4', 228.6, 'B', 'C11')]):
     ch = str(i)
-    add(ref, 'Gateway7', 'MAX3051', x, 167.64, 'MAX3051ESA+T', 'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', 'C15648',
+    add(ref, 'Gateway7', 'TCAN3414', x, 167.64, 'TCAN3414DR', 'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', 'C22396693',
         {'1': 'CAN%s_TX' % ch, '4': 'CAN%s_RX' % ch, '3': '+3V3', '2': 'GND', '5': 'CAN%s_SHDN' % ch, '8': 'CAN%s_RS' % ch,
-         '7': 'CAN%s_H' % bus, '6': 'CAN%s_L' % bus}, {'MPN': 'MAX3051ESA+T'})
+         '7': 'CAN%s_H' % bus, '6': 'CAN%s_L' % bus}, {'MPN': 'TI TCAN3414DR'})
     C(cref, x + 17.78, 187.96, '100nF', 'C1525', '+3V3')
 
 for ref, x, bus in [('D5', 190.5, 'A'), ('D6', 254.0, 'B')]:
@@ -172,10 +172,10 @@ def fmt_prop(name, val, x, y, hide=False):
 
 out = ['(kicad_sch', '\t(version 20250114)', '\t(generator "eeschema")', '\t(generator_version "9.0")', '\t(uuid "%s")' % SHEET,
        '\t(paper "A3")',
-       '\t(title_block\n\t\t(title "DTM4 CAN Gateway 7 - 6 DTM ports + integrated ESP32-C6 dual CAN")\n\t\t(rev "C")\n'
-       '\t\t(comment 1 "Bus A: port J1 <-> U3 MAX3051 (GPIO17 TX/16 RX, RS GPIO0, SHDN GPIO3). Bus B: ports J2-J6 <-> U4 MAX3051 (GPIO19/18, RS GPIO1, SHDN GPIO2).")\n'
+       '\t(title_block\n\t\t(title "DTM4 CAN Gateway 7 - 6 DTM ports + integrated ESP32-C6 dual CAN")\n\t\t(rev "C1")\n'
+       '\t\t(comment 1 "Bus A: port J1 <-> U3 TCAN3414 (GPIO17 TX/16 RX, RS GPIO0, SHDN GPIO3). Bus B: ports J2-J6 <-> U4 TCAN3414 (GPIO19/18, RS GPIO1, SHDN GPIO2).")\n'
        '\t\t(comment 2 "LED GPIO8, BOOT GPIO9, USB GPIO12/13. Firmware: CanIsolatorC6 2.9 or newer.")\n'
-       '\t\t(comment 4 "Termination: CPC1017N photorelays, GPIO20 = CAN0, GPIO21 = CAN1, high = 120R on (normally open).")\n\t\t(comment 3 "Port +12V rail unprotected (PDM30 upstream). Logic: 500mA fuse, B5819W reverse block, SMBJ33A TVS, ferrite pi filter, LMR16006Y-Q1 2.1MHz buck, USB VBUS ORed in. CAN: PESD2CAN per bus.")\n\t)',
+       '\t\t(comment 4 "Termination: CPC1017N photorelays, GPIO20 = CAN0, GPIO21 = CAN1, high = 120R on (normally open).")\n\t\t(comment 3 "Port +12V rail unprotected (PDM30 upstream). Logic: 500mA fuse, SMBJ33CA TVS, PMEG10010 reverse block, ferrite pi filter, LMR16006Y-Q1 2.1MHz buck, USB VBUS ORed in. CAN: PESD2CAN per bus.")\n\t)',
        '\t(lib_symbols']
 for k, b in libs.items():
     out.append('\t\t' + b.replace('\n', '\n\t'))
