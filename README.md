@@ -11,7 +11,7 @@
 </p>
 
 <p align="center">
-  <img alt="Firmware 2.9.0" src="https://img.shields.io/badge/firmware-2.9.0-a3263f">
+  <img alt="Firmware 2.11.0" src="https://img.shields.io/badge/firmware-2.11.0-a3263f">
   <img alt="ESP32-C6" src="https://img.shields.io/badge/hardware-Gateway7%20(ESP32--C6)-2f6fd6">
   <img alt="Chrome or Edge" src="https://img.shields.io/badge/config%20tool-Chrome%20%7C%20Edge-d9822b">
   <img alt="GPL-3.0" src="https://img.shields.io/badge/license-GPL--3.0-555">
@@ -50,6 +50,7 @@ The isolator splits the network in two:
 | 📈 **Graph** | Plot DBC or hand-defined signals over time, live or from a recording, with a crosshair synced across charts. |
 | ⏺ **Record & replay** | Record a drive and save it as a candump log or CSV. Replay it (or a SavvyCAN / Vector log) *into* the isolator to test settings at your desk, or onto a bus. |
 | 🩺 **Health** | Per-bus load and peak, error counters, and an event history of bus trouble kept on the isolator, so you can read it after a drive. |
+| 📶 **Bluetooth monitoring** | Watch status, the sniffer, the monitor and graphs without a cable (firmware 2.11+). Off until you set a PIN over USB, and it can only watch: every change still needs USB. Gateway7 needs an external 2.4 GHz antenna. |
 | ✅ **Safe changes** | Send runs edits in RAM only. Save shows exactly what changes before writing to flash. Firmware updates from the page roll back by themselves if the new version doesn't start properly. |
 
 ## Screenshots
@@ -105,7 +106,7 @@ The isolator splits the network in two:
 **[Gateway7](Gateway7)** is the board this project runs on: six DTM 4-pin ports (one on the first bus, five on the second), an ESP32-C6, switchable termination, 12 V or USB power, and a printable housing. The folder has the KiCad project, manufacturing files, housing models, and the [build and first power-up guide](Gateway7/README.md).
 
 > [!NOTE]
-> Gateway7 rev C1 is the planned production design and **hasn't been tested yet**. Firmware 2.9.0, which adds its termination control, hasn't been run on hardware either.
+> Gateway7 rev C1 is the planned production design and **hasn't been tested yet**. Its termination control (firmware 2.9+) and Bluetooth monitoring (2.11) haven't been run on it either; 2.11 has been tested on the CANipulator board.
 
 ## Using it: the essentials
 
@@ -257,7 +258,7 @@ Gateway7 is the only documented hardware. The firmware still runs on the earlier
 
 ## Roadmap
 
-Features under consideration, including a Bluetooth LE connection for monitoring without USB, are in [docs/ROADMAP.md](docs/ROADMAP.md).
+Features under consideration, and what is still untested in Bluetooth monitoring, are in [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## License
 

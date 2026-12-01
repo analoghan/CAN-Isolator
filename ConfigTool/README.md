@@ -75,6 +75,8 @@ There's nothing to install.
   - The Browse box searches IDs, messages and signals.
   - **Export a DBC of what the isolator sends** on either bus: routed and generated frames with their signals followed through transforms (merged bytes keep their names, rescaled copies their units). Import it into the ECU software.
 
+**Bluetooth monitoring** (Bus settings, firmware 2.11+): set a 6-digit PIN over USB and restart, then click **Bluetooth…** to watch the board without a cable. Monitoring only; every change still needs USB. See the [user guide](../docs/USER-GUIDE.md).
+
 **120 Ω termination** (Bus settings, firmware 2.9+): one switch per connector, stored with the settings. Both are off by default. Takes effect on Send, without a restart. Hidden on boards without it.
 
 **Bus A hardware filter** (Bus settings, on by default):
