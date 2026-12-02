@@ -162,7 +162,7 @@ In a generated frame the checksum is always worked out last, over the finished b
 - **120 Ω termination** (firmware 2.9+; hidden on boards without it): one switch for Port 1 (CAN0) and one for Ports 2–6 (CAN1, one bus). Turn it on only if the board is at a physical end of that bus, which with several branches on ports 2–6 it usually isn’t. Works as soon as you Send, without a restart; Save keeps it. It stays with the connector if you swap the buses. Both are off on factory defaults, and loading a settings file from older firmware sets both off. The terminators open whenever the board is unpowered, restarting or being flashed, and on firmware older than 2.9. The status shows what is commanded: the board can’t measure termination.
 - **This board** (firmware 2.10+, while connected): a name to tell boards apart, shown at the top of the page, and the board’s unique hardware ID. “Set name” stores it at once, with no Send or Save; do it with the engine off. An empty name removes it. The name stays with the board: settings files don’t carry it, and a factory reset keeps it.
 - **IDs not in the route table:** A → B *Drop* (whitelist) is what protects the ECU from the chassis bus. B → A *Pass* keeps every chassis-side device that listens to the ECU working.
-- **Hardware filter on Bus A:** the CAN controller rejects chassis-side frames the isolator has no use for, so they cost no CPU. Worked out from the routes automatically. It is off when A → B passes unrouted IDs or when anything needed from Bus A is 29-bit (in this mode the hardware rejects every 29-bit frame), and opens while the sniffer or monitor captures Bus A.
+- **Hardware filter on Bus A:** the CAN controller rejects chassis-side frames the isolator has no use for, so they cost no CPU. Worked out from the routes automatically. It is off when A → B passes unrouted IDs or when anything needed from Bus A is 29-bit (in this mode the hardware rejects every 29-bit frame), and opens while the sniffer or monitor captures Bus A, and for 30 seconds after. Opening or closing it restarts Bus A’s controller for a moment, which can drop a frame; the 30 seconds keep that to twice in that time, however often the sniffer is started and stopped.
 - **TX max age:** a frame that can’t be sent within this time is discarded instead of sent late. Keep it a little above your slowest important period.
 
 
@@ -266,20 +266,26 @@ Writes a `.dbc` file of the frames the isolator puts on one bus (choose Bus B fo
 
 ## Monitoring over Bluetooth (firmware 2.11+)
 
-Watch the board without a cable. **Over Bluetooth the board can only be watched.** Changing settings, sending frames, replay and firmware always need USB, and the board itself refuses them over Bluetooth, whatever program asks.
+Watch the board without a cable. **Over Bluetooth the board can only be watched.** Changing settings, sending frames, replay and firmware always need USB, and the board itself refuses them over Bluetooth, whatever program asks. (Starting the sniffer, or a monitor on Bus A RX, opens Bus A’s hardware filter, as it does over USB.)
 
 ### Turn it on
 
 1. Connect by USB, with the engine off: writing flash can pause forwarding for a moment.
-2. Open **Bus settings → Bluetooth monitoring**, type a 6-digit PIN, click **Set PIN and turn on**, then **Restart now**.
+2. Open **Bus settings → Bluetooth monitoring**, click **Turn Bluetooth on**, then **Restart now**.
 
-Bluetooth is off until a PIN is set, and **Turn Bluetooth off** (then a restart) switches the radio off again. The PIN stays with the board: settings files don’t carry it, a factory reset keeps it, and it can’t be read back. Changing it forgets every paired computer; remove the board from the computer’s Bluetooth settings before pairing again.
+**Turn Bluetooth off** (then a restart) switches the radio off again. The setting stays with the board: settings files don’t carry it and a factory reset keeps it.
+
+### Pair a computer (once)
+
+1. Over USB, in **Bus settings → Bluetooth monitoring**, click **Allow pairing…**. The page shows a 6-digit code; pairing is open for 3 minutes.
+2. On the computer to pair (this one too): **Disconnect** USB in the page, wait a few seconds, click **Bluetooth…**, choose the board (its name, or “CAN Isolator”, and the last four characters of its hardware ID), and type the code when asked.
+
+Each code works once: if it’s typed wrong or pairing is cancelled, the board makes a new one (shown in the page over USB). Pairing closes after a success or after 3 minutes, and the rest of the time the board refuses every pairing request, so nobody nearby can pair or push out a paired computer. Up to three computers stay paired; **Forget all** removes them (then also remove the board in each computer’s Bluetooth settings).
 
 ### Connect
 
 1. Disconnect USB in the page if it’s connected, and wait a few seconds.
-2. Click **Bluetooth…** and choose the board (its name, or “CAN Isolator”, and the last four characters of its hardware ID).
-3. The first time, the computer asks for the PIN. After that it connects without asking.
+2. Click **Bluetooth…** and choose the board. A paired computer connects without a code.
 
 Use Chrome or Edge. Tested so far with Chrome on a Mac; Windows and Android should work but are untested. iPhone and iPad browsers can’t use Bluetooth this way.
 
@@ -294,10 +300,6 @@ The monitor carries about 480 frames a second. Filter to the IDs you need; on a 
 ### USB comes first
 
 While USB is in use, Bluetooth stays connected but pauses: an amber bar says **Paused** and the old data is dimmed. It continues by itself a few seconds after USB is disconnected.
-
-### Wrong PIN
-
-Five wrong PINs stop all new pairing until the board restarts. Computers that are already paired keep working.
 
 ### Range
 
@@ -448,11 +450,10 @@ USB can’t carry a whole busy bus, and Bluetooth only about 480 frames a second
 
 ### The board isn’t in the Bluetooth list, or won’t connect
 
-- Bluetooth is off until a PIN is set and the board restarted: check **Bus settings → Bluetooth monitoring** over USB.
+- Bluetooth is off until it’s turned on and the board restarted: check **Bus settings → Bluetooth monitoring** over USB.
 - Check the antenna. A loose one makes the board disappear.
 - Only one computer can be connected at a time, and USB comes first: disconnect USB in the page and wait a few seconds.
-- If the PIN was changed, remove the board in the computer’s Bluetooth settings and pair again.
-- If Bus settings says *Locked*, restart the board.
+- If the computer asks for a code it doesn’t have, or says pairing failed, it isn’t paired (or was forgotten): remove the board in its Bluetooth settings, then **Allow pairing…** over USB and pair again.
 
 ### A replay shows Late or Pauses
 

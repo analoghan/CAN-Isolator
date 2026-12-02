@@ -6,12 +6,12 @@ Ideas under consideration. Nothing here is scheduled yet.
 
 ### Bluetooth LE monitoring: finish testing
 
-Built in firmware 2.11 (monitoring only, off until a PIN is set over USB): see [Monitoring over Bluetooth](USER-GUIDE.md). Tested on the CANipulator board with Chrome on macOS, 2026-11-30.
+Built in firmware 2.11 (monitoring only, off until turned on over USB): see [Monitoring over Bluetooth](USER-GUIDE.md). Tested on the CANipulator board with Chrome on macOS, 2026-11-30 and 2026-12-01.
 
-- **Proven:** pairing with a PIN, refusal of a wrong PIN, reconnecting without it, and the hand-off between USB and Bluetooth. At about 78% bus load with a Bluetooth link: about 0.1 ms typical, 1.5 ms worst, no frame over 2 ms and none lost in 5.4 million over one hour, with no link drops (bench build: same code without pairing).
+- **Proven:** pairing with a one-time code (2.11.1), refusal of pairing while it isn't allowed, a wrong code replaced by a new one, reconnecting without a code, Forget all, and the hand-off between USB and Bluetooth. At about 78% bus load with a Bluetooth link: about 0.1 ms typical, 1.5 ms worst, no frame over 2 ms and none lost in 5.4 million over one hour, with no link drops (2.11.0, bench build: same code without pairing). 2.11.1 repeated the 20-second runs over USB and Bluetooth: 1.43 ms worst, none over 2 ms, none lost.
 - **Still to test:**
-  - the lockout after five wrong PINs
   - pausing while pairing writes flash
+  - the bus recovery added in 2.11.1 (stuck transmit, long bus-off, a controller that won't start): built, but not triggered on hardware
   - Gateway7, which needs an external antenna (the ESP32-C6-MINI-1U has none)
   - range, a full hour in a car, Windows and Android
 - **Limits:** about 480 monitor frames/s, set by the round trip of about 60 ms per reply.

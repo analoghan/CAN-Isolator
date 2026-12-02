@@ -143,7 +143,7 @@
 #include "nvs_flash.h"
 #include "mbedtls/base64.h"
 
-#define FW_VERSION_STR "2.11.0"
+#define FW_VERSION_STR "2.11.1"
 static const char    *FW_NAME       = "CanIsolatorC6";
 static const char    *FW_VERSION    = FW_VERSION_STR;
 // Marker the config tool looks for in a .bin before updating, so it can show
@@ -688,6 +688,7 @@ static TaskHandle_t       loopTaskHandle = nullptr;   // the CAN task (woken by 
 struct TxSlot { twai_frame_t frame; uint8_t data[8]; };
 static TxSlot            txSlot[2];
 static volatile bool     txBusy[2];
+static uint32_t          txBusySince[2];     // millis() when the frame in flight was handed over
 static volatile uint8_t  busState[2];        // twai_error_state_t, updated from the ISR
 static volatile bool     busTrouble[2];      // went passive / bus-off since last LED update
 static volatile uint8_t  busWorst[2];        // worst state since the health check last looked (catches short trips)
@@ -735,6 +736,7 @@ static bool onStateChange(twai_node_handle_t, const twai_state_change_event_data
 }
 
 static bool initBus(uint8_t bus, uint32_t baud) {
+  canNode[bus] = nullptr;
   const uint8_t ch = busChannel[bus];
   twai_onchip_node_config_t c = {};
   c.io_cfg.tx                = CH_TX[ch];
@@ -744,7 +746,7 @@ static bool initBus(uint8_t bus, uint32_t baud) {
   c.bit_timing.bitrate       = baud;
   c.fail_retry_cnt           = -1;   // retransmit until ACKed (standard CAN behaviour)
   c.tx_queue_depth           = 2;    // we only ever have one frame in flight
-  if (twai_new_node_onchip(&c, &canNode[bus]) != ESP_OK) return false;
+  if (twai_new_node_onchip(&c, &canNode[bus]) != ESP_OK) { canNode[bus] = nullptr; return false; }
 
   twai_event_callbacks_t cbs = {};
   cbs.on_rx_done      = onRxDone;
@@ -773,9 +775,10 @@ static HwFilter hwfApplied = { true, 0, 0, 0, 0 };   // in the controller (reset
 static uint16_t hwfPassKeys = 2048;                   // 11-bit keys the wanted filter accepts
 static uint16_t hwfNeedKeys = 0;
 static uint32_t hwfChanges = 0, hwfPauseUs = 0, hwfErrors = 0;
+static bool     hwfFailed = false;   // a change failed: no filter until the settings change
 // Why the filter is not active: 0 active, 1 setting off, 2 unrouted A->B IDs
 // are forwarded, 3 a needed ID is 29-bit, 4 open for the sniffer / monitor,
-// 5 internal check failed, 6 controller not running
+// 5 internal check or a change failed, 6 controller not running
 static uint8_t  hwfWhy = 1;
 
 // ---------------------------------------------------------------------------
@@ -840,6 +843,7 @@ static HOT void drainTx(uint8_t bus) {
     s.frame.buffer     = s.data;
     s.frame.buffer_len = m->flags.remote ? 0 : m->len;
 
+    txBusySince[bus] = millis();
     txBusy[bus] = true;            // before transmit: tx-done may fire immediately
     if (twai_node_transmit(canNode[bus], &s.frame, 0) != ESP_OK) {
       txBusy[bus] = false;         // bus-off or queue full: retry on a later pass
@@ -1211,17 +1215,12 @@ static HOT void handleFrame(uint8_t src, const CAN_message_t &rxRaw, uint32_t no
 }
 
 // ---------------------------------------------------------------------------
-// Bus health
-// ---------------------------------------------------------------------------
-// The TWAI controller stays off the bus after bus-off until it is told to
-// recover, so this starts recovery (which itself waits for 128 x 11
-// recessive bits, as the CAN standard requires) and counts events.
-// ---------------------------------------------------------------------------
 // Event log (RAM, since power-up): bus state changes and trouble counters, so
 // the tool can show what happened while nobody was watching. Repeats of the
 // same trouble within 2 s extend the previous entry instead of adding one.
 // ---------------------------------------------------------------------------
-enum : uint8_t { EV_START = 0, EV_STATE = 1, EV_BUSERR = 2, EV_RXOVF = 3, EV_TXOVF = 4, EV_STALE = 5 };
+enum : uint8_t { EV_START = 0, EV_STATE = 1, EV_BUSERR = 2, EV_RXOVF = 3, EV_TXOVF = 4, EV_STALE = 5,
+                 EV_RESTART = 6 };   // 'a': why the controller was restarted (RST_*)
 struct EvRec { uint32_t t, t2, count; uint8_t bus, kind, a, pad; };
 static const uint8_t EV_N = 64;
 static EvRec    evLog[EV_N];
@@ -1245,6 +1244,58 @@ static void evAdd(uint8_t bus, uint8_t kind, uint8_t a, uint32_t count, uint32_t
 }
 
 // ---------------------------------------------------------------------------
+// Bus recovery
+// ---------------------------------------------------------------------------
+// Keeps both controllers working without restarting the board (the watchdog
+// can't see a stuck controller: the loop keeps running).
+//  - a frame handed over more than 1 s ago while the bus is error active: its
+//    tx-done was lost (an unacknowledged frame makes the bus error passive
+//    within a few tries, so that case is left alone): restart the controller
+//  - still bus-off: ask for recovery again every 2 s; after 10 s create the
+//    controller again
+//  - a controller that isn't running (failed at boot, or after a restart):
+//    create it again, waiting longer after each failure (4 s up to 64 s)
+enum : uint8_t { RST_TXDONE = 1, RST_BUSOFF = 2, RST_DOWN = 3, RST_FAILED = 4, RST_FILTER = 5 };
+static uint32_t busOffSince[2], recoverAt[2], downSince[2], downWaitMs[2] = { 2000, 2000 };
+static uint32_t busRestarts[2];
+static void hwfControllerReset();
+
+// Delete and create the controller (its filter is back to "accept all").
+static bool reinitBus(uint8_t b, uint8_t why, uint32_t now) {
+  if (canNode[b]) { twai_node_disable(canNode[b]); twai_node_delete(canNode[b]); canNode[b] = nullptr; }
+  txBusy[b] = false;
+  busState[b] = TWAI_ERROR_ACTIVE;
+  canOk[b] = initBus(b, hwBaud[b]);
+  if (b == BUS_A) hwfControllerReset();
+  busRestarts[b]++;
+  evAdd(b, EV_RESTART, canOk[b] ? why : RST_FAILED, 1, now);
+  if (canOk[b]) downWaitMs[b] = 2000;
+  else { downSince[b] = now; if (downWaitMs[b] < 64000) downWaitMs[b] *= 2; }
+  return canOk[b];
+}
+
+static void superviseBuses(uint32_t now) {
+  for (uint8_t b = 0; b < 2; b++) {
+    if (!canOk[b]) {
+      if ((int32_t)(now - downSince[b]) >= (int32_t)downWaitMs[b]) reinitBus(b, RST_DOWN, now);
+      continue;
+    }
+    if (busState[b] == TWAI_ERROR_BUS_OFF) {
+      if (now - busOffSince[b] >= 10000) { busOffSince[b] = now; reinitBus(b, RST_BUSOFF, now); }
+      else if (now - recoverAt[b] >= 2000) { recoverAt[b] = now; twai_node_recover(canNode[b]); }
+      continue;
+    }
+    // millis(), not 'now': drainTx() may have handed a frame over after 'now' was taken
+    if (txBusy[b] && busState[b] == TWAI_ERROR_ACTIVE && (int32_t)(millis() - txBusySince[b]) > 1000) {
+      twai_node_disable(canNode[b]);             // stopping the controller drops the frame
+      txBusy[b] = false;
+      if (twai_node_enable(canNode[b]) == ESP_OK) { busRestarts[b]++; evAdd(b, EV_RESTART, RST_TXDONE, 1, now); }
+      else reinitBus(b, RST_TXDONE, now);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Bus health
 // ---------------------------------------------------------------------------
 // The TWAI controller stays off the bus after bus-off until it is told to
@@ -1265,11 +1316,13 @@ static void checkBusHealth(uint32_t now) {
     bool busOff = st == TWAI_ERROR_BUS_OFF;
     if (busOff && !wasBusOff[b]) {
       stats[b].busOffEvents++;
+      busOffSince[b] = recoverAt[b] = now;
       twai_node_recover(canNode[b]);
     }
     wasBusOff[b] = busOff;
     stats[b].rxOverflow = rxOverflowIsr[b];
   }
+  superviseBuses(now);
   if (now - winMs >= 100) {
     const uint32_t span = now - winMs;
     winMs = now;
@@ -1818,10 +1871,12 @@ static bool cleanBoardName(char *dst, const char *src) {
   return true;
 }
 
-// Bluetooth PIN: 0 = Bluetooth off, otherwise 1000000 + the 6 digits. Set over
-// USB only and never sent back. 'bpin' is the PIN the pairings were made under.
-static uint32_t blePin = 0, blePinRun = 0;      // stored; the one in use since boot
-static bool     blePinNew = false;              // pairings were made under another PIN
+// Bluetooth on/off, set over USB only and used from the next restart. Key
+// "pin": 0 = off, anything else = on (2.11.0 stored its fixed PIN there; a
+// board that had one stays on and keeps its pairings). Key "bforget": forget
+// every pairing; cleared only once that has worked.
+static bool bleWant = false, bleRun = false;    // stored; in use since boot
+static bool bleForgetSaved = false;
 
 static void boardNameInit() {
   uint8_t mac[6] = { 0 };
@@ -1831,10 +1886,8 @@ static void boardNameInit() {
   if (!(cfgPartOk ? p.begin(NAME_NS, true, CFG_PART) : p.begin(NAME_NS, true))) return;   // never named
   char v[64] = "";
   if (p.isKey(NAME_KEY) && p.getString(NAME_KEY, v, sizeof(v)) && !cleanBoardName(boardName, v)) boardName[0] = 0;
-  blePin = p.getULong("pin", 0);
-  if (blePin < 1000000 || blePin > 1999999) blePin = 0;
-  blePinNew = p.getULong("bpin", 0) != blePin;
-  blePinRun = blePin;
+  bleWant = bleRun = p.getULong("pin", 0) != 0;
+  bleForgetSaved = p.getULong("bforget", 0) != 0;
   p.end();
 }
 
@@ -1910,7 +1963,7 @@ static void outPump() {
 }
 
 // One reply line is built here, then queued.
-static char   lb[12288];
+static char   lb[20480];                  // the largest settings reply is about 17.2 KB (60 routes, every transform and generated frame full)
 static size_t lbLen;
 static bool   lbFull;
 
@@ -2009,11 +2062,11 @@ static void sendHello() {
   }
   canBreath();
   lbf(",\"term\":%u,\"pkg\":%lu", hasTerm, (unsigned long)esp_efuse_get_pkg_ver());   // switchable termination; chip package
-  lbf(",\"ble\":{\"on\":%u,\"pin\":%u,\"pending\":%u,\"locked\":%u,\"adv\":\"%s\",\"err\":%d,\"via\":%u}",
-      bleOn, blePin != 0, blePin != blePinRun, bleLocked, bleAdvName, bleAdvErr, hostIsBle);
+  lbf(",\"ble\":{\"on\":%u,\"want\":%u,\"pending\":%u,\"adv\":\"%s\",\"err\":%d,\"via\":%u,\"bonds\":%d}",
+      bleOn, bleWant, bleWant != bleRun, bleAdvName, bleAdvErr, hostIsBle, bleBonds);
   lbf(",\"name\":\"%s\",\"nameLen\":%u,\"mac\":\"%s\"", boardName, BOARD_NAME_LEN - 1, boardMac);
   canBreath();
-  lbf(",\"reset\":\"%s\",\"canOk\":[%u,%u],\"features\":[\"mon\",\"txp\",\"gen2\",\"ota\",\"xf\",\"rp\",\"ev\",\"load\",\"chg\",\"getsaved\",\"xf2\",\"ck\",\"name\",\"ble\"],\"monFilters\":%u,\"txpSlots\":%u,\"rpRing\":%u}",
+  lbf(",\"reset\":\"%s\",\"canOk\":[%u,%u],\"features\":[\"mon\",\"txp\",\"gen2\",\"ota\",\"xf\",\"rp\",\"ev\",\"load\",\"chg\",\"getsaved\",\"xf2\",\"ck\",\"name\",\"ble\",\"ble2\"],\"monFilters\":%u,\"txpSlots\":%u,\"rpRing\":%u}",
       resetReasonName(), canOk[0], canOk[1], MON_MAX_FILTERS, TXP_SLOTS, RP_RING);
   lbSend();
 }
@@ -2107,10 +2160,10 @@ static void sendStats() {
     canBreath();
     const BusStats &s = stats[b];
     lbf("%s{\"rx\":%lu,\"fwd\":%lu,\"filt\":%lu,\"supp\":%lu,\"tx\":%lu,\"rxOvf\":%lu,\"txOvf\":%lu,"
-        "\"stale\":%lu,\"boff\":%lu,\"st\":%u,\"tec\":%u,\"rec\":%u,\"berr\":%lu,\"ch\":%u,\"bits\":%lu,\"pk\":%lu}",
+        "\"stale\":%lu,\"boff\":%lu,\"rst\":%lu,\"st\":%u,\"tec\":%u,\"rec\":%u,\"berr\":%lu,\"ch\":%u,\"bits\":%lu,\"pk\":%lu}",
         b ? "," : "", (unsigned long)s.rx, (unsigned long)s.fwd, (unsigned long)s.filtered,
         (unsigned long)s.suppressed, (unsigned long)s.tx, (unsigned long)s.rxOverflow,
-        (unsigned long)s.txOverflow, (unsigned long)s.txStale, (unsigned long)s.busOffEvents,
+        (unsigned long)s.txOverflow, (unsigned long)s.txStale, (unsigned long)s.busOffEvents, (unsigned long)busRestarts[b],
         canOk[b] ? (unsigned)busState[b] : 9u, st.tx_error_count, st.rx_error_count,
         (unsigned long)rec.bus_err_num, busChannel[b], (unsigned long)s.bits,
         (unsigned long)(hwBaud[b] ? (uint64_t)loadPeakBits[b] * 10000 / hwBaud[b] : 0));   // peak load, per mille
@@ -2208,7 +2261,9 @@ static void sendSniff() {
 //   sniff on | off             -> ok                  start (clears) / stop the ID sniffer
 //   sniff                      -> {"t":"sniff","b":0..1,...} x2   (auto-off after 5 s without this)
 //   name [text]                -> ok with the name    board name (none = remove it); saved at once, not part of the settings
-//   blepin <6 digits> | off    -> ok                  Bluetooth PIN (off = no Bluetooth); saved at once, used after a restart
+//   ble on | off               -> ok                  Bluetooth radio; saved at once, used after a restart
+//   blepair [open | off]       -> ok with the code    pairing window (3 min, random one-time code); no argument = state
+//   bleforget                  -> ok                  forget every paired computer
 //   ping                       -> ok                  (flow-control sync during uploads)
 //   tx <bus> <id> <ext> <hex>  -> ok                  send one test frame on bus 0 (A) / 1 (B)
 //   txp <slot> <bus> <ms> <id> <ext> <hex> -> ok      repeat a test frame (slots 0-3)
@@ -2606,13 +2661,29 @@ static void handleCommand(char *line) {
     else if (!saveBoardName(nm)) replyErr("name", "flash write failed");
     else { lbStart(); lbf("{\"t\":\"ok\",\"re\":\"name\",\"name\":\"%s\"}", boardName); lbSend(); }
   }
-  else if (!strcmp(cmd, "blepin")) {             // blepin <6 digits> | blepin off. Saved at once, used after a restart.
-    uint32_t v = 0; bool bad = strlen(p) != 6;
-    for (const char *q = p; *q && !bad; q++) { if (*q < '0' || *q > '9') bad = true; else v = v * 10 + (*q - '0'); }
-    if (!strcmp(p, "off")) { bad = false; v = 0; } else v += 1000000;
-    if (bad) replyErr("blepin", "blepin: 6 digits, or off");
-    else if (blePin != v && !putBoardULong("pin", v)) replyErr("blepin", "flash write failed");
-    else { blePin = v; lbStart(); lbf("{\"t\":\"ok\",\"re\":\"blepin\",\"pin\":%u,\"pending\":%u}", v != 0, blePin != blePinRun); lbSend(); }
+  else if (!strcmp(cmd, "ble")) {                // ble on | off. Saved at once, used after a restart.
+    const bool on = !strcmp(p, "on");
+    if (!on && strcmp(p, "off")) replyErr("ble", "use: ble on | off");
+    else if (bleWant != on && !putBoardULong("pin", on)) replyErr("ble", "flash write failed");
+    else { bleWant = on; lbStart(); lbf("{\"t\":\"ok\",\"re\":\"ble\",\"want\":%u,\"pending\":%u}", bleWant, bleWant != bleRun); lbSend(); }
+  }
+  else if (!strcmp(cmd, "blepair")) {            // blepair open | off | (state). USB only: the code never goes over Bluetooth.
+    if (!bleOn || BLE_BENCH) { replyErr("blepair", "Bluetooth is off: turn it on and restart the board"); return; }
+    if (!strcmp(p, "open")) bleOpenWindow();
+    else if (!strcmp(p, "off")) bleCloseWindow();
+    else if (*p) { replyErr("blepair", "use: blepair open | off"); return; }
+    const bool open = blePairOpen();
+    lbStart();
+    lbf("{\"t\":\"ok\",\"re\":\"blepair\",\"open\":%u,\"left\":%lu,\"tries\":%u,\"paired\":%u,\"bonds\":%d",
+        open, open ? (unsigned long)((bleWinEnd - millis()) / 1000) : 0UL, bleWinTries, bleWinPaired, bleBonds);
+    if (open) lbf(",\"code\":\"%06lu\"", (unsigned long)bleCode);
+    lbf("}"); lbSend();
+  }
+  else if (!strcmp(cmd, "bleforget")) {          // forget every paired computer (now if Bluetooth runs, else at its next start)
+    if (!bleForgetSaved && !putBoardULong("bforget", 1)) { replyErr("bleforget", "flash write failed"); return; }
+    bleForgetSaved = true;
+    if (bleOn) bleForgetReq = true;
+    replyOk("bleforget");
   }
   else if (!strcmp(cmd, "ota"))   cmdOta(p);
   else if (!strcmp(cmd, "tx")) {
@@ -2732,8 +2803,11 @@ static void pollBle() {
     while (k < sizeof(cmd) - 1 && line[k] && line[k] != ' ') { const char x = line[k]; cmd[k++] = (x > 0x20 && x < 0x7F && x != '"' && x != '\\') ? x : '?'; }
     cmd[k] = 0;
     if (!k) continue;
+    // A settings upload or a loaded replay left behind by a USB session that
+    // ended (page closed, cable pulled) doesn't keep Bluetooth out.
+    if (!lastHostMs || millis() - lastHostMs > 10000) { stagingOpen = false; if (rpOn && !rpRun) rpStop(); }
     const char *why = bad ? "line too long" : !bleAllowed(cmd) ? "not available over Bluetooth: use USB"
-                    : (otaPart || stagingOpen || rpOn) ? "the board is busy with USB" : nullptr;
+                    : (otaActive || stagingOpen || rpOn) ? "the board is busy with USB" : nullptr;
     if (!why && !BLE_BENCH && !hostIsBle && lastHostMs && millis() - lastHostMs < 3000) why = "the board is in use over USB";
     if (why && !hostIsBle) {                       // answer without touching USB's replies
       char m[128];
@@ -2816,6 +2890,7 @@ static uint16_t keyGroup(const uint16_t *k, uint16_t n, uint32_t sel, bool inSel
 }
 
 static void computeHwFilter() {
+  hwfFailed = false;
   hwfWanted = { true, 0, 0, 0, 0 };
   hwfPassKeys = 2048;
   hwfNeedKeys = 0;
@@ -2897,25 +2972,46 @@ static bool monCapturesARx() {
   return false;
 }
 
+// Changing the filter stops and restarts Bus A's controller, which can drop
+// a frame, so after the sniffer or a Bus A RX monitor stops the filter stays
+// open for HWF_HOLD_MS: switching them on and off (from USB or Bluetooth)
+// restarts the controller at most twice in that time.
+static const uint32_t HWF_HOLD_MS = 30000;
+static const HwFilter HWF_OPEN = { true, 0, 0, 0, 0 };
+static uint32_t hwfOpenNeedMs = 0;
+static bool     hwfHolding = false;
+
+// A new controller accepts everything.
+static void hwfControllerReset() { hwfApplied = HWF_OPEN; }
+
 // Called every loop pass; touches the controller only when the wanted state changes.
 static void updateHwFilter() {
   if (!canOk[BUS_A] || busState[BUS_A] == TWAI_ERROR_BUS_OFF) return;
-  static const HwFilter OPEN = { true, 0, 0, 0, 0 };
-  if (!hwfWanted.acceptAll) hwfWhy = (sniffOn || monCapturesARx()) ? 4 : 0;
-  const HwFilter &want = (sniffOn || monCapturesARx()) ? OPEN : hwfWanted;
+  const uint32_t now = millis();
+  if (sniffOn || monCapturesARx()) { hwfOpenNeedMs = now; hwfHolding = true; }
+  else if (hwfHolding && now - hwfOpenNeedMs >= HWF_HOLD_MS) hwfHolding = false;
+  if (!hwfWanted.acceptAll) hwfWhy = hwfFailed ? 5 : hwfHolding ? 4 : 0;
+  const HwFilter &want = (hwfHolding || hwfFailed) ? HWF_OPEN : hwfWanted;
   if (sameFilter(want, hwfApplied)) return;
 
   twai_mask_filter_config_t mf = {};
   if (want.acceptAll) { mf.id = 0; mf.mask = 0; mf.is_ext = false; }     // mask 0 = every bit "any"
   else mf = twai_make_dual_filter(want.code1, want.mask1, want.code2, want.mask2, false);
   const uint32_t t0 = micros();
-  bool ok = twai_node_disable(canNode[BUS_A]) == ESP_OK;
-  ok = ok && twai_node_config_mask_filter(canNode[BUS_A], 0, &mf) == ESP_OK;
-  bool en = twai_node_enable(canNode[BUS_A]) == ESP_OK;
+  if (twai_node_disable(canNode[BUS_A]) != ESP_OK) {   // it wasn't running: start it afresh
+    hwfErrors++; hwfFailed = true;
+    reinitBus(BUS_A, RST_FILTER, now);
+    return;
+  }
+  const bool ok = twai_node_config_mask_filter(canNode[BUS_A], 0, &mf) == ESP_OK;
+  const bool en = twai_node_enable(canNode[BUS_A]) == ESP_OK;
   hwfPauseUs = micros() - t0;
   txBusy[BUS_A] = false;                     // a frame in flight was abandoned by the stop
-  if (ok && en) { hwfApplied = want; hwfChanges++; }
-  else { hwfErrors++; if (!en) canOk[BUS_A] = twai_node_enable(canNode[BUS_A]) == ESP_OK; hwfApplied = OPEN; }
+  if (ok && en) { hwfApplied = want; hwfChanges++; return; }
+  // What the controller filters now isn't known: start it afresh (accepts
+  // everything) and stop filtering until the settings change.
+  hwfErrors++; hwfFailed = true;
+  reinitBus(BUS_A, RST_FILTER, now);
 }
 
 // ---------------------------------------------------------------------------
@@ -3017,6 +3113,7 @@ void setup() {
   applyConfig();                                  // before the buses start delivering frames
   canOk[BUS_A] = initBus(BUS_A, hwBaud[BUS_A]);
   canOk[BUS_B] = initBus(BUS_B, hwBaud[BUS_B]);
+  downSince[BUS_A] = downSince[BUS_B] = millis();   // a bus that didn't start is tried again (superviseBuses)
 
   // USB link. Larger buffers so a settings upload never overflows; writes
   // never block (see outPump).
@@ -3027,9 +3124,9 @@ void setup() {
 
   evAdd(0, EV_START, 0, 0, millis());
   sendHello(); outTail = outHead;                 // fills its cached values; not sent
-  const bool ble = blePinRun || BLE_BENCH;
+  const bool ble = bleRun || BLE_BENCH;
   xTaskCreate(canTask, "can", 8192, nullptr, ble ? CAN_TASK_PRIORITY_BLE : CAN_TASK_PRIORITY, &loopTaskHandle);
-  if (ble && bleBegin(blePinRun - 1000000, blePinNew, boardName, boardMac) && blePinNew) putBoardULong("bpin", blePinRun);
+  if (ble) bleBegin(bleForgetSaved, boardName, boardMac);
 }
 
 // ---------------------------------------------------------------------------
@@ -3074,6 +3171,7 @@ static void canTask(void *) {
 void loop() {
   ledService();                    // small background jobs only: the CAN work is in canTask()
   bleService();
+  if (bleForgetDone) { bleForgetDone = false; if (putBoardULong("bforget", 0)) bleForgetSaved = false; }
   vTaskDelay(pdMS_TO_TICKS(20));
 }
 

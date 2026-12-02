@@ -50,7 +50,7 @@ The isolator splits the network in two:
 | 📈 **Graph** | Plot DBC or hand-defined signals over time, live or from a recording, with a crosshair synced across charts. |
 | ⏺ **Record & replay** | Record a drive and save it as a candump log or CSV. Replay it (or a SavvyCAN / Vector log) *into* the isolator to test settings at your desk, or onto a bus. |
 | 🩺 **Health** | Per-bus load and peak, error counters, and an event history of bus trouble kept on the isolator, so you can read it after a drive. |
-| 📶 **Bluetooth monitoring** | Watch status, the sniffer, the monitor and graphs without a cable (firmware 2.11+). Off until you set a PIN over USB, and it can only watch: every change still needs USB. Gateway7 needs an external 2.4 GHz antenna. |
+| 📶 **Bluetooth monitoring** | Watch status, the sniffer, the monitor and graphs without a cable (firmware 2.11+). Off until you turn it on over USB; a computer can only pair while you allow it over USB, with a one-time code. It can only watch: every change still needs USB. Gateway7 needs an external 2.4 GHz antenna. |
 | ✅ **Safe changes** | Send runs edits in RAM only. Save shows exactly what changes before writing to flash. Firmware updates from the page roll back by themselves if the new version doesn't start properly. |
 
 ## Screenshots

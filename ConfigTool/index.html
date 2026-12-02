@@ -264,7 +264,7 @@
   <span id="fwInfo" class="muted" style="font-size:12.5px"></span>
   <span class="spacer"></span>
   <span class="seg" id="numFmt" title="Show IDs and data in hex or decimal. Typing 0x… always means hex."><button data-f="hex">Hex</button><button data-f="dec">Dec</button></span>
-  <button id="btnBle" title="Watch a board over Bluetooth (monitoring only). Needs a Bluetooth PIN set on the board over USB.">Bluetooth…</button>
+  <button id="btnBle" title="Watch a board over Bluetooth (monitoring only). Bluetooth has to be turned on, and this computer paired, over USB first (Bus settings).">Bluetooth…</button>
   <button id="btnConnect" class="primary">Connect</button>
 </header>
 
@@ -418,7 +418,7 @@ async function connect() {
 async function openPort(port, quiet, keepEdits) {
   try { await port.open({ baudRate: 115200 }); }
   catch (e) {
-    if (!quiet && port.ble) toast('Bluetooth connection failed: ' + e.message + '. Check the PIN. If you changed it, remove the board in your computer’s Bluetooth settings first.', true);
+    if (!quiet && port.ble) toast('Bluetooth connection failed: ' + e.message + '. Check the code. If this computer isn’t paired (or was forgotten), remove the board in its Bluetooth settings, then Bus settings → Allow pairing… over USB.', true);
     else if (!quiet) toast('Could not open the port: ' + e.message + '. Is another program (serial monitor, PlatformIO, Arduino IDE) using it?', true);
     return false;
   }
@@ -460,6 +460,7 @@ async function disconnect() {
   link.port = null;
   state.blePaused = '';
   state.connected = false;
+  clearTimeout(blePairTimer); blePairTimer = null; state.blePair = null;
   try { await link.reader?.cancel(); } catch {}
   try { await link.readClosed; } catch {}
   try { link.writer?.releaseLock(); } catch {}
@@ -496,7 +497,7 @@ class BlePort {
         if (!over) ctl.enqueue(new Uint8Array(v.buffer.slice(v.byteOffset, v.byteOffset + v.byteLength)));
       });
       this.dev.addEventListener('gattserverdisconnected', end, { once: true });
-      await tx.startNotifications();                 // the computer asks for the PIN here the first time
+      await tx.startNotifications();                 // the computer asks for the pairing code here the first time
     } catch (e) { try { this.dev.gatt.disconnect(); } catch {} throw e; }
   }
   async close() { this.dev.gatt.disconnect(); }
@@ -508,7 +509,8 @@ async function connectBle() {
   let dev;
   try { dev = await navigator.bluetooth.requestDevice({ filters: [{ services: [nus(1)] }] }); }
   catch (e) { if (e?.name !== 'NotFoundError') toast('Bluetooth: ' + (e?.message || e), true); return; }
-  toast('Connecting. If your computer asks for a PIN or passkey, type the board’s Bluetooth PIN.');
+  const pm = blePairMem && blePairMem.until > Date.now() ? blePairMem : null;
+  toast(pm ? `Connecting. If your computer asks for a passkey, type ${pm.code}.` : 'Connecting. A computer that isn’t paired yet needs a code: connect by USB first and click Bus settings → Allow pairing.');
   const port = new BlePort(dev);
   if (await openPort(port, false, false) && bleTab() !== 'live') { state.tab = 'status'; render(); }
 }
@@ -538,30 +540,64 @@ function usbOnlyView() {
   return h('div', { class: 'panel' }, h('h2', {}, 'Connect by USB to use this tab'), h('p', {}, why));
 }
 
-// Bluetooth PIN (Bus settings, USB only). Not part of the settings file.
+// Bluetooth (Bus settings, USB only). Not part of the settings file.
 const hasBle = () => !!state.hello?.features?.includes('ble');
-async function setBlePin(v) {
+const hasBle2 = () => !!state.hello?.features?.includes('ble2');
+let blePairTimer = null, blePairMem = null;   // the last code shown, for the Bluetooth connect prompt
+async function setBleOn(on) {
   try {
-    const r = await cmd.simple('blepin ' + v, 4000);
-    Object.assign(state.hello.ble, { pin: r.pin, pending: r.pending });
-    toast(!r.pending ? 'Saved.' : r.pin ? 'PIN saved. Restart the board to use it.' : 'Bluetooth will be off after a restart.');
+    const r = await cmd.simple('ble ' + (on ? 'on' : 'off'), 4000);
+    Object.assign(state.hello.ble, { want: r.want, pending: r.pending });
+    toast(!r.pending ? 'Saved.' : r.want ? 'Saved. Restart the board to turn Bluetooth on.' : 'Bluetooth will be off after a restart.');
   } catch (e) { toast('Not changed: ' + e.message, true); }
   render();
 }
+// open | off | '' (just read the state). While the window is open the state is read every second.
+async function blePair(arg) {
+  clearTimeout(blePairTimer); blePairTimer = null;
+  if (!state.connected || bleMode()) return;
+  try {
+    const r = await (arg ? cmd.simple('blepair ' + arg, 4000) : lockedBg(() => requestOk('blepair', 4000)));
+    state.blePair = r;
+    if (state.hello?.ble) state.hello.ble.bonds = r.bonds;
+    blePairMem = r.open ? { code: r.code, until: Date.now() + r.left * 1000 } : null;
+  } catch (e) { if (arg) toast('Not changed: ' + e.message, true); }
+  if (state.blePair?.open && state.connected && !bleMode()) blePairTimer = setTimeout(() => blePair(''), 1000);
+  const old = $('#blePanel');
+  if (old) old.replaceWith(blePinPanel());
+}
+async function bleForget() {
+  if (!confirm('Forget every computer paired with this board? Each will have to pair again with a new code. Also remove the board in those computers’ Bluetooth settings.')) return;
+  try { await cmd.simple('bleforget', 4000); toast('Forgotten.'); } catch (e) { toast('Not changed: ' + e.message, true); }
+  blePair('');
+}
 function blePinPanel() {
   if (!state.connected || !hasBle() || bleMode()) return null;
-  const b = state.hello.ble;
-  const btn = h('button', { class: 'small', id: 'blePinSet', style: 'margin-left:8px', disabled: true, onclick: () => setBlePin(inp.value) }, b.pin ? 'Change PIN' : 'Set PIN and turn on');
-  const inp = h('input', { id: 'blePin', type: 'password', inputmode: 'numeric', autocomplete: 'off', maxlength: 6, placeholder: '6 digits', style: 'width:110px',
-    oninput: () => { const bad = /\D/.test(inp.value); inp.classList.toggle('bad', bad); btn.disabled = !/^\d{6}$/.test(inp.value); } });
-  return h('div', { class: 'panel', id: 'blePanel' },
-    h('h2', {}, 'Bluetooth monitoring'),
-    h('div', { class: 'field' }, h('label', {}, 'Now'), h('div', {}, b.locked ? 'Locked: too many wrong PINs. Restart the board to allow pairing again.'
-      : b.on ? `On, as “${b.adv}”` : 'Off', b.pending ? h('span', { class: 'badge warn', style: 'margin-left:8px' }, 'Restart needed') : null)),
-    h('div', { class: 'field' }, h('label', {}, b.pin ? 'New PIN' : 'PIN'), h('div', {}, inp, btn,
-      b.pin ? h('button', { class: 'small', style: 'margin-left:8px', onclick: () => setBlePin('off') }, 'Turn Bluetooth off') : null,
-      b.pending ? h('button', { class: 'small', style: 'margin-left:8px', onclick: () => actBoard('reboot', '', 'Restart the isolator? CAN forwarding stops for about half a second.') }, 'Restart now') : null)),
-    h('p', { class: 'hint' }, 'Off until you set a PIN. Each computer is asked for it once, when it first connects. Changing the PIN forgets every paired computer; five wrong tries stop new pairing until a restart. Over Bluetooth the board can only be watched: settings, sending frames, replay and firmware always need USB. Set it, and pair, with the engine off: writing flash can pause forwarding for a moment. The PIN stays with the board (not in settings files, kept by a factory reset) and can’t be read back.'));
+  const b = state.hello.ble, restart = () => actBoard('reboot', '', 'Restart the isolator? CAN forwarding stops for about half a second.');
+  const sp = { style: 'margin-left:8px' };
+  if (!hasBle2()) return h('div', { class: 'panel', id: 'blePanel' }, h('h2', {}, 'Bluetooth monitoring'),
+    h('p', {}, 'This firmware uses a fixed Bluetooth PIN, which can be learned by someone listening nearby. Update the firmware (2.11.1 or later) to pair with one-time codes instead.'));
+  const P = state.blePair;
+  const kids = [h('h2', {}, 'Bluetooth monitoring'),
+    h('div', { class: 'field' }, h('label', {}, 'Now'), h('div', {}, b.on ? `On, as “${b.adv}”` : 'Off',
+      b.pending ? h('span', { class: 'badge warn', ...sp }, 'Restart needed') : null,
+      h('button', { class: 'small', ...sp, onclick: () => setBleOn(!b.want) }, b.want ? 'Turn Bluetooth off' : 'Turn Bluetooth on'),
+      b.pending ? h('button', { class: 'small', ...sp, onclick: restart }, 'Restart now') : null))];
+  if (b.on) {
+    kids.push(h('div', { class: 'field' }, h('label', {}, 'Paired'), h('div', {},
+      b.bonds < 0 ? '…' : b.bonds === 0 ? 'No computers' : b.bonds === 1 ? '1 computer' : `${b.bonds} computers`,
+      P?.open ? null : h('button', { class: 'small', ...sp, onclick: () => blePair('open') }, 'Allow pairing…'),
+      b.bonds > 0 ? h('button', { class: 'small', ...sp, onclick: bleForget }, 'Forget all') : null)));
+    if (P?.open) kids.push(h('div', { class: 'callout', id: 'blePairBox' },
+      h('div', {}, 'Pairing code: ', h('b', { style: 'font-family:var(--mono);font-size:22px;letter-spacing:.12em;margin:0 6px' }, P.code),
+        h('span', { class: 'muted' }, `open for ${Math.floor(P.left / 60)}:${String(P.left % 60).padStart(2, '0')}`),
+        h('button', { class: 'small', ...sp, onclick: () => blePair('off') }, 'Stop')),
+      h('p', { class: 'hint', style: 'margin:6px 0 0' }, P.tries ? 'That code was used and didn’t pair, so it was replaced: type the new one. ' : '',
+        'On the computer to pair: Disconnect (if this is it), click Bluetooth…, choose the board, and type this code when asked. Each code works once.')));
+    else if (P && P.paired) kids.push(h('p', {}, h('span', { class: 'badge ok' }, 'Paired'), ' Pairing is closed again.'));
+  }
+  kids.push(h('p', { class: 'hint' }, 'A computer can only pair while you allow it here (3 minutes, with a new code each time); the rest of the time the board refuses all pairing. Paired computers connect without a code. Over Bluetooth the board can only be watched: settings, sending frames, replay and firmware always need USB. Turning Bluetooth on or off and pairing write flash, which can pause forwarding for a moment: do them with the engine off.'));
+  return h('div', { class: 'panel', id: 'blePanel' }, ...kids);
 }
 
 function handleDisconnect(msg) {
@@ -1049,6 +1085,7 @@ function statusView() {
       h('div', { class: 'kv' },
         kv('RX overflow', b.rxOvf, true, b.rxOvf > 0), kv('TX overflow', b.txOvf, true, b.txOvf > 0),
         kv('Stale TX dropped', b.stale, true, b.stale > 0), kv('Bus-off events', b.boff, true, b.boff > 0),
+        b.rst != null ? kv('Controller restarts', b.rst, true, b.rst > 0) : null,
         kv('Bus errors', b.berr, true, b.berr > 0)),
       b.st >= 2 ? h('p', { class: 'hint', style: 'color:var(--bad);margin-top:10px' },
         'Nothing is acknowledging this isolator’s frames, or the wiring/termination is wrong. Check the other node is powered, CAN-H/CAN-L are not swapped, and the bus is terminated.') : null);
@@ -1088,7 +1125,7 @@ function statusView() {
 }
 
 const HWF_WHY = { 1: 'off in Bus settings', 2: 'off: unrouted A → B IDs are forwarded', 3: 'off: something needs a 29-bit ID from Bus A',
-  4: 'open while the sniffer or monitor captures Bus A', 5: 'off: internal check failed', 6: 'off: Bus A controller not running' };
+  4: 'open while the sniffer or monitor captures Bus A (and for 30 s after)', 5: 'off: a filter check or change failed (tried again when settings are sent)', 6: 'off: Bus A controller not running' };
 function hwfLine(f) {
   if (!f) return null;
   const on = f.active && f.why === 0;
@@ -3049,7 +3086,7 @@ const HELP = [
 <li><b>120 Ω termination</b> (firmware 2.9+; hidden on boards without it): one switch for Port 1 (CAN0) and one for Ports 2–6 (CAN1, one bus). Turn it on only if the board is at a physical end of that bus, which with several branches on ports 2–6 it usually isn’t. Works as soon as you Send, without a restart; Save keeps it. It stays with the connector if you swap the buses. Both are off on factory defaults, and loading a settings file from older firmware sets both off. The terminators open whenever the board is unpowered, restarting or being flashed, and on firmware older than 2.9. The status shows what is commanded: the board can’t measure termination.</li>
 <li><b>This board</b> (firmware 2.10+, while connected): a name to tell boards apart, shown at the top of the page, and the board’s unique hardware ID. “Set name” stores it at once, with no Send or Save; do it with the engine off. An empty name removes it. The name stays with the board: settings files don’t carry it, and a factory reset keeps it.</li>
 <li><b>IDs not in the route table:</b> A → B <i>Drop</i> (whitelist) is what protects the ECU from the chassis bus. B → A <i>Pass</i> keeps every chassis-side device that listens to the ECU working.</li>
-<li><b>Hardware filter on Bus A:</b> the CAN controller rejects chassis-side frames the isolator has no use for, so they cost no CPU. Worked out from the routes automatically. It is off when A → B passes unrouted IDs or when anything needed from Bus A is 29-bit (in this mode the hardware rejects every 29-bit frame), and opens while the sniffer or monitor captures Bus A.</li>
+<li><b>Hardware filter on Bus A:</b> the CAN controller rejects chassis-side frames the isolator has no use for, so they cost no CPU. Worked out from the routes automatically. It is off when A → B passes unrouted IDs or when anything needed from Bus A is 29-bit (in this mode the hardware rejects every 29-bit frame), and opens while the sniffer or monitor captures Bus A, and for 30 seconds after. Opening or closing it restarts Bus A’s controller for a moment, which can drop a frame; the 30 seconds keep that to twice in that time, however often the sniffer is started and stopped.</li>
 <li><b>TX max age:</b> a frame that can’t be sent within this time is discarded instead of sent late. Keep it a little above your slowest important period.</li>
 </ul>` },
 
@@ -3127,20 +3164,21 @@ const HELP = [
 </ul>` },
 
   { id: 'bluetooth', group: 'How to', title: 'Monitoring over Bluetooth (firmware 2.11+)', html: `
-<p>Watch the board without a cable. <b>Over Bluetooth the board can only be watched.</b> Changing settings, sending frames, replay and firmware always need USB, and the board itself refuses them over Bluetooth, whatever program asks.</p>
+<p>Watch the board without a cable. <b>Over Bluetooth the board can only be watched.</b> Changing settings, sending frames, replay and firmware always need USB, and the board itself refuses them over Bluetooth, whatever program asks. (Starting the sniffer, or a monitor on Bus A RX, opens Bus A’s hardware filter, as it does over USB.)</p>
 <h4>Turn it on</h4>
-<ol><li>Connect by USB, with the engine off: writing flash can pause forwarding for a moment.</li><li>Open <b>Bus settings → Bluetooth monitoring</b>, type a 6-digit PIN, click <b>Set PIN and turn on</b>, then <b>Restart now</b>.</li></ol>
-<p>Bluetooth is off until a PIN is set, and <b>Turn Bluetooth off</b> (then a restart) switches the radio off again. The PIN stays with the board: settings files don’t carry it, a factory reset keeps it, and it can’t be read back. Changing it forgets every paired computer; remove the board from the computer’s Bluetooth settings before pairing again.</p>
+<ol><li>Connect by USB, with the engine off: writing flash can pause forwarding for a moment.</li><li>Open <b>Bus settings → Bluetooth monitoring</b>, click <b>Turn Bluetooth on</b>, then <b>Restart now</b>.</li></ol>
+<p><b>Turn Bluetooth off</b> (then a restart) switches the radio off again. The setting stays with the board: settings files don’t carry it and a factory reset keeps it.</p>
+<h4>Pair a computer (once)</h4>
+<ol><li>Over USB, in <b>Bus settings → Bluetooth monitoring</b>, click <b>Allow pairing…</b>. The page shows a 6-digit code; pairing is open for 3 minutes.</li><li>On the computer to pair (this one too): <b>Disconnect</b> USB in the page, wait a few seconds, click <b>Bluetooth…</b>, choose the board (its name, or “CAN Isolator”, and the last four characters of its hardware ID), and type the code when asked.</li></ol>
+<p>Each code works once: if it’s typed wrong or pairing is cancelled, the board makes a new one (shown in the page over USB). Pairing closes after a success or after 3 minutes, and the rest of the time the board refuses every pairing request, so nobody nearby can pair or push out a paired computer. Up to three computers stay paired; <b>Forget all</b> removes them (then also remove the board in each computer’s Bluetooth settings).</p>
 <h4>Connect</h4>
-<ol><li>Disconnect USB in the page if it’s connected, and wait a few seconds.</li><li>Click <b>Bluetooth…</b> and choose the board (its name, or “CAN Isolator”, and the last four characters of its hardware ID).</li><li>The first time, the computer asks for the PIN. After that it connects without asking.</li></ol>
+<ol><li>Disconnect USB in the page if it’s connected, and wait a few seconds.</li><li>Click <b>Bluetooth…</b> and choose the board. A paired computer connects without a code.</li></ol>
 <p>Use Chrome or Edge. Tested so far with Chrome on a Mac; Windows and Android should work but are untested. iPhone and iPad browsers can’t use Bluetooth this way.</p>
 <h4>What works</h4>
 <ul><li><b>Live over Bluetooth:</b> Status (with event history), ID sniffer, Frame monitor, Graph, DBC files.</li><li><b>View only:</b> Routes, Transforms, Generated frames, Bus settings.</li><li><b>USB only</b> (🔒): Record &amp; replay, Send test frames, firmware updates, and every change to the board.</li></ul>
 <p>The monitor carries about 480 frames a second. Filter to the IDs you need; on a busy bus the rest are counted as lost.</p>
 <h4>USB comes first</h4>
 <p>While USB is in use, Bluetooth stays connected but pauses: an amber bar says <b>Paused</b> and the old data is dimmed. It continues by itself a few seconds after USB is disconnected.</p>
-<h4>Wrong PIN</h4>
-<p>Five wrong PINs stop all new pairing until the board restarts. Computers that are already paired keep working.</p>
 <h4>Range</h4>
 <p>Gateway7 has no antenna of its own: connect a 2.4 GHz antenna, and mount it outside a metal enclosure. Without one the range is a few centimetres.</p>` },
 
@@ -3208,7 +3246,7 @@ const HELP = [
 <ul><li>Status → Generated frames: a rising <i>No source</i> means a source frame is missing or older than its stale time (e.g. the ECU is off), or shorter than the bits read.</li><li>Check the frame is <b>On</b> and the source bus and ID are right.</li></ul>
 <h4>The monitor reports lost frames</h4><p>USB can’t carry a whole busy bus, and Bluetooth only about 480 frames a second; add narrower filters.</p>
 <h4>The board isn’t in the Bluetooth list, or won’t connect</h4>
-<ul><li>Bluetooth is off until a PIN is set and the board restarted: check <b>Bus settings → Bluetooth monitoring</b> over USB.</li><li>Check the antenna. A loose one makes the board disappear.</li><li>Only one computer can be connected at a time, and USB comes first: disconnect USB in the page and wait a few seconds.</li><li>If the PIN was changed, remove the board in the computer’s Bluetooth settings and pair again.</li><li>If Bus settings says <i>Locked</i>, restart the board.</li></ul>
+<ul><li>Bluetooth is off until it’s turned on and the board restarted: check <b>Bus settings → Bluetooth monitoring</b> over USB.</li><li>Check the antenna. A loose one makes the board disappear.</li><li>Only one computer can be connected at a time, and USB comes first: disconnect USB in the page and wait a few seconds.</li><li>If the computer asks for a code it doesn’t have, or says pairing failed, it isn’t paired (or was forgotten): remove the board in its Bluetooth settings, then <b>Allow pairing…</b> over USB and pair again.</li></ul>
 <h4>A replay shows Late or Pauses</h4><p>The page couldn’t stream frames fast enough: keep this tab in front (browsers slow down background tabs), close the sniffer and monitor while replaying, or lower the speed.</p>
 <h4>Bus load is high</h4><p>Above about 70 % frames start to queue. Look for chatty IDs in the sniffer and slow them with Min ms on their routes; check that A → B isn’t forwarding unrouted IDs (Bus settings).</p>
 <h4>An update failed or rolled back</h4><p>The board keeps running its previous firmware. Check the file is the app image (<code>CanIsolatorC6-x.y.z.bin</code>, not a merged/full-flash image), and that the cable stayed connected.</p>
@@ -3743,6 +3781,9 @@ function evInfo(e) {
     case 3: return { sev: 'bad', what: 'RX overflow', detail: `${count.toLocaleString()} received frames lost${span}: the isolator couldn’t keep up.` };
     case 4: return { sev: 'warn', what: 'TX overflow', detail: `${count.toLocaleString()} frames not queued${span}: the bus is too busy or nothing acknowledges.` };
     case 5: return { sev: 'warn', what: 'Stale frames dropped', detail: `${count.toLocaleString()} frames waited longer than the TX max age${span}.` };
+    case 6: return { sev: a === 4 ? 'bad' : 'warn', what: a === 4 ? 'Controller won’t start' : 'Controller restarted',
+      detail: ({ 1: 'A sent frame was never confirmed; the frame was dropped.', 2: 'Bus-off for 10 s; started afresh.', 3: 'It wasn’t running; started again.',
+                 4: 'Starting it again failed; the board keeps trying.', 5: 'A hardware filter change failed; the filter stays off until settings are sent.' })[a] || '' };
     default: return { sev: '', what: 'Event ' + kind, detail: '' };
   }
 }
