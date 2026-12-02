@@ -57,6 +57,7 @@ static volatile bool     bleForgetDone = false;      // done; the loop task clea
 static bool              bleForgetAtStart = false;
 static ble_addr_t        bleJustWorks;               // an unchecked pairing to delete at disconnect
 static volatile bool     bleJustWorksSet = false;
+static TaskHandle_t bleHostTask = nullptr, bleTxTask = nullptr, bleLlTask = nullptr;   // for the CPU load figure
 static uint16_t bleTxHandle;
 static uint8_t  bleAddrType;
 static char     bleAdvName[30];
@@ -275,8 +276,8 @@ static bool bleBegin(bool forget, const char *name, const char *mac) {
   if (ble_gatts_count_cfg(svc) || ble_gatts_add_svcs(svc)) return false;
   ble_svc_gap_device_name_set(bleAdvName);
   ble_store_config_init();
-  if (xTaskCreate(bleTx, "bletx", 4096, nullptr, 2, nullptr) != pdPASS) return false;
-  if (xTaskCreate(bleHost, "blehost", 4096, nullptr, 3, nullptr) != pdPASS) return false;
+  if (xTaskCreate(bleTx, "bletx", 4096, nullptr, 2, &bleTxTask) != pdPASS) return false;
+  if (xTaskCreate(bleHost, "blehost", 4096, nullptr, 3, &bleHostTask) != pdPASS) return false;
   bleOn = true;
   return true;
 }

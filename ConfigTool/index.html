@@ -1109,7 +1109,9 @@ function statusView() {
     h('div', { class: 'panel' },
       h('h2', {}, 'Isolator'),
       h('div', { class: 'kv' },
-        kv('CPU used by routing', s.cpu.toFixed(1) + ' %'), kv('Slowest frame', s.worstUs.toFixed(0) + ' µs', true),
+        s.load ? kv('CPU load', (s.load[0] / 10).toFixed(0) + ' %', false, s.load[0] > 800) : kv('CPU used by routing', s.cpu.toFixed(1) + ' %'),
+        s.load ? kv('… of which', `CAN ${(s.load[1] / 10).toFixed(0)} % · Bluetooth ${(s.load[2] / 10).toFixed(0)} % · other ${(s.load[3] / 10).toFixed(0)} %`, true) : null,
+        kv('Slowest frame', s.worstUs.toFixed(0) + ' µs', true),
         kv('Uptime', fmtUp(s.up), true), kv('Free memory', Math.round(s.heap / 1024) + ' KB', true),
         kv('Settings source', state.board.src, true),
         s.diag ? kv('Longest loop pause', (s.diag.passUs / 1000).toFixed(1) + ' ms', true, s.diag.passUs > 5000) : null,
@@ -3009,7 +3011,7 @@ const HELP = [
 <li><b>Received / Forwarded / Filtered / Rate-limited / Sent</b> are frames per second. <i>Filtered</i> = dropped by a route, the default, a transform, or as a generated copy. <i>Rate-limited</i> = held back by a Min ms or On change rule.</li>
 <li><b>TX / RX errors</b> are the controller’s error counters (0 is ideal). <b>Bus errors</b> counts error frames seen.</li>
 <li><b>RX overflow</b> (the isolator couldn’t keep up) and <b>TX overflow</b> (the outgoing queue was full) should stay 0. <b>Stale TX dropped</b> rises when the far bus can’t take frames (unplugged, ECU off, overloaded).</li>
-<li><b>CPU used by routing</b>, <b>Slowest frame</b>: processing cost. <b>Longest loop pause</b> and <b>Longest wait before routing</b>: the worst delay in the last second. With nothing connected they stay well under 1 ms; while this page monitors traffic they can reach ~1.5 ms.</li>
+<li><b>CPU load</b> (firmware 2.11.3+): how busy the whole chip was since the page last asked, split into the CAN work (routing, transforms, generated frames, replies to this page), Bluetooth, and the rest (mostly USB). With heavy traffic the true figure is a few percent higher (interrupts that arrive while the chip is idle count as idle). For scale: on the bench, about 78 % load on both buses used about 60 %, with every frame still forwarded within 2 ms. The figure turns red above 80 %: then trim routes, transforms or bus load. Older firmware shows <b>CPU used by routing</b> instead, which counted only part of the work and read about half the real load. <b>Slowest frame</b>: the longest time one frame took to process. <b>Longest loop pause</b> and <b>Longest wait before routing</b>: the worst delay in the last second. With nothing connected they stay well under 1 ms; while this page monitors traffic they can reach ~1.5 ms.</li>
 <li><b>Hardware filter</b> line: whether Bus A’s filter is on, how many IDs it lets through, or why it’s off. Frames it rejects don’t appear in Bus A’s counts.</li>
 <li><b>Generated frames</b>: rate sent, periods skipped because a source frame was missing (<i>No source</i>), the bytes sent, and the ECU’s own copy if it still sends one. <i>Check</i> compares the constant bits of the ECU copy with the isolator’s: any <i>constant mismatch</i> means the definition differs from the ECU’s.</li>
 <li><b>Bus load</b> (firmware 2.6+): the share of each bus’s capacity in use, from the frames the isolator receives and sends, with the busiest 100 ms as the <i>peak</i>. The chart covers the last 15 minutes while the page is connected. Above about 70 % frames start waiting; above 90 % expect delays and TX overflows. With Bus A’s hardware filter on, rejected frames aren’t counted, so Bus A reads low.</li>

@@ -17,10 +17,6 @@ Built in firmware 2.11 (monitoring only, off until turned on over USB): see [Mon
 - **Limits:** about 480 monitor frames/s, set by the round trip of about 60 ms per reply.
 - **Cost:** 434 KB of firmware and about 95 KB of RAM. The CAN task runs at priority 24 while Bluetooth is on, above the Bluetooth controller.
 
-### Reported CPU load
-
-The CPU figure on Status is far too low: it only counts loop passes that handled frames. (The pause on "Send to board" was fixed in 2.11.2: about 2 ms with 19 routes and 3.5 ms with 128, down from 24 and 143 ms.)
-
 ## Other ideas
 
 - **On-board "black box" capture.** Keep the last few seconds of traffic in RAM and save them to flash on bus-off, error passive, an error burst, or a wheel-button press. Download the capture later into Record & replay or Graph.

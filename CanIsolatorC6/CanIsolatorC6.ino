@@ -143,7 +143,7 @@
 #include "nvs_flash.h"
 #include "mbedtls/base64.h"
 
-#define FW_VERSION_STR "2.11.2"
+#define FW_VERSION_STR "2.11.3"
 static const char    *FW_NAME       = "CanIsolatorC6";
 static const char    *FW_VERSION    = FW_VERSION_STR;
 // Marker the config tool looks for in a .bin before updating, so it can show
@@ -2164,6 +2164,34 @@ static void sendConfig(const Config &c, bool running) {
   lbSend();
 }
 
+// Whole-chip load from the FreeRTOS run-time counters (microseconds): the
+// share of the time since the previous 'stat', in tenths of a percent.
+// out: [0] everything but the idle task, [1] CAN task, [2] Bluetooth, [3] the
+// rest (USB, the LED task, timers). Interrupts are charged to the task they
+// interrupt (so ones arriving while idle count as idle: a few % at most).
+// Only single counters are read: uxTaskGetSystemState() also scans every
+// task's stack with the scheduler paused (about 5 ms, too long here).
+static uint32_t taskRunUs(TaskHandle_t t) {
+  if (!t) return 0;
+  TaskStatus_t st;
+  vTaskGetInfo(t, &st, pdFALSE, eRunning);     // pdFALSE: no stack scan; eRunning: don't work out the state
+  return st.ulRunTimeCounter;
+}
+static void chipLoad(uint16_t out[4]) {
+  static uint32_t prev[4] = { 0, 0, 0, 0 };    // total, idle, CAN, Bluetooth
+  const uint32_t now[4] = { (uint32_t)xPortGetRunTimeCounterValue(), (uint32_t)ulTaskGetIdleRunTimeCounter(),
+                            taskRunUs(loopTaskHandle), taskRunUs(bleHostTask) + taskRunUs(bleTxTask) + taskRunUs(bleLlTask) };
+  uint64_t d[4];
+  for (uint8_t k = 0; k < 4; k++) { d[k] = (uint32_t)(now[k] - prev[k]); prev[k] = now[k]; }
+  const uint64_t span = d[0] ? d[0] : 1;
+  for (uint8_t k = 1; k < 4; k++) if (d[k] > span) d[k] = span;
+  const uint64_t used = span - d[1];
+  out[0] = (uint16_t)(used * 1000 / span);
+  out[1] = (uint16_t)(d[2] * 1000 / span);
+  out[2] = (uint16_t)(d[3] * 1000 / span);
+  out[3] = (uint16_t)(used > d[2] + d[3] ? (used - d[2] - d[3]) * 1000 / span : 0);
+}
+
 static void sendStats() {
   static uint64_t prevBusy = 0;
   static uint32_t prevMs = 0;
@@ -2173,6 +2201,8 @@ static void sendStats() {
   float cpu = (dt && prevMs) ? 100.0f * (float)(profBusyCycles - prevBusy) / (cycPerMs * dt) : 0.0f;
   float worstUs = (float)profMaxFrameCyc / (cycPerMs / 1000.0f);
   prevBusy = profBusyCycles; prevMs = now; profMaxFrameCyc = 0;
+  uint16_t load[4];
+  chipLoad(load);
 
   lbStart();
   lbf("{\"t\":\"stat\",\"diag\":{\"passUs\":%lu,\"step\":\"%s\",\"stepUs\":%lu,\"rxWaitUs\":%lu,\"txWaitMs\":%lu,\"cmd\":\"%s\",\"cmdUs\":%lu},",
@@ -2181,6 +2211,7 @@ static void sendStats() {
   diagResetPending = true;         // cleared after this command, so it isn't counted in the next window
   canBreath();
   const uint32_t cpu100 = (uint32_t)(cpu * 100.0f + 0.5f);          // integers only: float printf is slow here
+  lbf("\"load\":[%u,%u,%u,%u],", load[0], load[1], load[2], load[3]);   // whole chip, CAN task, Bluetooth, other: tenths of a percent
   lbf("\"ledLost\":%lu,\"up\":%lu,\"cpu\":%lu.%02lu,\"worstUs\":%lu,\"heap\":%lu,\"outDrop\":%lu,\"sniff\":%u,\"bus\":[",
       (unsigned long)ledLost, (unsigned long)now, (unsigned long)(cpu100 / 100), (unsigned long)(cpu100 % 100), (unsigned long)(worstUs + 0.5f),
       (unsigned long)ESP.getFreeHeap(), (unsigned long)outDropped, sniffOn);
@@ -3161,7 +3192,7 @@ void setup() {
   sendHello(); outTail = outHead;                 // fills its cached values; not sent
   const bool ble = bleRun || BLE_BENCH;
   xTaskCreate(canTask, "can", 8192, nullptr, ble ? CAN_TASK_PRIORITY_BLE : CAN_TASK_PRIORITY, &loopTaskHandle);
-  if (ble) bleBegin(bleForgetSaved, boardName, boardMac);
+  if (ble && bleBegin(bleForgetSaved, boardName, boardMac)) bleLlTask = xTaskGetHandle("ble_ll_task");   // the controller, for the CPU figure
 }
 
 // ---------------------------------------------------------------------------
