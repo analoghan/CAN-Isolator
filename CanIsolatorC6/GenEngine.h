@@ -108,21 +108,29 @@ static inline void genMark(uint8_t *mask, uint8_t start, uint8_t len, uint8_t or
   for (uint8_t i = 0; i < len; i++) { mask[pos >> 3] |= 1u << (pos & 7); pos = genNextPos(pos, order); }
 }
 
-// Source raw -> destination raw: sign-extend, scale in float, round half
-// up, clamp to the destination field's range.
+// Source raw -> destination raw: sign-extend, scale, round half up, clamp
+// to the destination field's range. Factor 1 with a whole offset (plain
+// copies) is an exact integer sum; anything else is worked out in double
+// (a float holds only 24 bits, so before 2.11.2 wide fields came out wrong
+// and some narrow ones were 1 off). The page's preview does the same.
 static inline uint32_t genScale(uint32_t raw, const GenSigCfg &s) {
-  float x;
-  if (s.srcSigned && s.srcLen < 32 && ((raw >> (s.srcLen - 1)) & 1)) x = (float)((int64_t)raw - ((int64_t)1 << s.srcLen));
-  else if (s.srcSigned && s.srcLen == 32) x = (float)(int32_t)raw;
-  else x = (float)raw;
-  float v = x * s.factor + s.offset;
+  int64_t xi;
+  if (s.srcSigned && s.srcLen < 32 && ((raw >> (s.srcLen - 1)) & 1)) xi = (int64_t)raw - ((int64_t)1 << s.srcLen);
+  else if (s.srcSigned && s.srcLen == 32) xi = (int32_t)raw;
+  else xi = raw;
   int64_t lo, hi;
   if (s.dstSigned) { lo = -((int64_t)1 << (s.dstLen - 1)); hi = ((int64_t)1 << (s.dstLen - 1)) - 1; }
   else             { lo = 0;                                hi = ((int64_t)1 << s.dstLen) - 1; }
-  if (!(v == v)) v = 0.0f;                                  // NaN
-  if (v <= (float)lo) return (uint32_t)lo;
-  if (v >= (float)hi) return (uint32_t)hi;
-  int64_t r = (v > 0.0f) ? (int64_t)(v + 0.5f) : (int64_t)floorf(v + 0.5f);
+  int64_t r;
+  if (s.factor == 1.0f && s.offset == floorf(s.offset) && fabsf(s.offset) <= 4294967296.0f) {
+    r = xi + (int64_t)s.offset;
+  } else {
+    double v = (double)xi * (double)s.factor + (double)s.offset;
+    if (!(v == v)) v = 0.0;                                 // NaN
+    if (v <= (double)lo) return (uint32_t)lo;
+    if (v >= (double)hi) return (uint32_t)hi;
+    r = (int64_t)floor(v + 0.5);
+  }
   if (r < lo) r = lo;
   if (r > hi) r = hi;
   return (uint32_t)r;                                       // two's complement for negatives

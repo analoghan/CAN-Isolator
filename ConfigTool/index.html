@@ -971,10 +971,11 @@ function updateHeader() {
   const pill = $('#cfgPill');
   const b = state.board;
   if (state.connected && b) {
-    pill.hidden = false;
+    pill.hidden = false; pill.title = '';
     if (b.restart) { pill.className = 'pill warn'; pill.textContent = 'Restart needed for bit rate / connector change'; }
     else if (b.dirty) { pill.className = 'pill warn'; pill.textContent = 'Board is running unsaved settings (lost at power-off)'; }
     else if (b.src.startsWith('defaults (')) { pill.className = 'pill bad'; pill.textContent = 'Saved settings were invalid: running defaults'; }
+    else if (b.src.startsWith('saved (backup')) { pill.className = 'pill warn'; pill.title = b.src; pill.textContent = 'Running the backup copy of the saved settings (main copy was damaged, now repaired)'; }
     else { pill.className = 'pill ok'; pill.textContent = b.saved ? 'Board running its saved settings' : 'Board running factory defaults'; }
   } else pill.hidden = true;
 
@@ -2010,17 +2011,22 @@ function genPutJs(b, start, len, order, v) {
   });
 }
 // Returns the destination field's value (as a signed number when dstSigned) after scale/round/clamp.
+// Same as genScale() in the firmware (GenEngine.h): factor and offset are
+// stored as floats; the sum is exact for plain copies, else in double.
 function genScaleJs(raw, s) {
-  const f = Math.fround;
+  const F = Math.fround(s.factor), O = Math.fround(s.offset);
   let x = raw;
   if (s.srcSigned && raw >= 2 ** (s.srcLen - 1)) x = raw - 2 ** s.srcLen;
-  x = f(x);
-  let v = f(f(x * f(s.factor)) + f(s.offset));
   const lo = s.dstSigned ? -(2 ** (s.dstLen - 1)) : 0, hi = s.dstSigned ? 2 ** (s.dstLen - 1) - 1 : 2 ** s.dstLen - 1;
-  if (Number.isNaN(v)) v = 0;
-  if (v <= lo) return lo;
-  if (v >= hi) return hi;
-  let r = v > 0 ? Math.trunc(f(v + 0.5)) : Math.floor(f(v + 0.5));
+  let r;
+  if (F === 1 && O === Math.floor(O) && Math.abs(O) <= 4294967296) r = x + O;
+  else {
+    let v = x * F + O;
+    if (Number.isNaN(v)) v = 0;
+    if (v <= lo) return lo;
+    if (v >= hi) return hi;
+    r = Math.floor(v + 0.5);
+  }
   return Math.min(hi, Math.max(lo, r));
 }
 const toField = (v, len) => v < 0 ? v + 2 ** len : v;     // two's complement for writing
@@ -3231,7 +3237,7 @@ const HELP = [
 <li><b>Factory defaults without saving:</b> More… → Board: run factory defaults (RAM only; Save to keep them).</li>
 <li><b>Erase saved settings:</b> More… → Board: erase saved settings; the board starts on the factory defaults next time.</li>
 <li><b>Factory reset without a computer:</b> press the <b>BOOT</b> button through its pin hole in the bottom of the housing and hold it for 3 seconds while the isolator is running. The LED flashes white, the saved settings are erased and it restarts on the defaults. <i>Don’t</i> hold BOOT while powering up: that starts the chip’s flashing mode instead (just power-cycle to leave it).</li>
-<li><b>Damaged settings:</b> saved settings are checked (version, checksum, every field) at every boot; if they fail, the board runs the factory defaults and the top label says the saved settings were invalid. Settings saved by older firmware are upgraded automatically.</li>
+<li><b>Damaged settings:</b> saved settings are kept twice (firmware 2.11.2+) and checked (version, checksum, every field) at every boot. If the main copy fails, the board runs the backup copy, rewrites the main one and the top label says so; only if both fail does it run the factory defaults, and the top label says the saved settings were invalid. Settings saved by older firmware are upgraded automatically.</li>
 <li><b>Backups:</b> More… → Export settings to a file. Keep one before big changes.</li>
 </ul>` },
 

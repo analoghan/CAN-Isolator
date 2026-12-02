@@ -383,7 +383,7 @@ Do updates with the engine off: writing flash briefly pauses CAN reception. Boar
 - **Factory defaults without saving:** More… → Board: run factory defaults (RAM only; Save to keep them).
 - **Erase saved settings:** More… → Board: erase saved settings; the board starts on the factory defaults next time.
 - **Factory reset without a computer:** press the **BOOT** button through its pin hole in the bottom of the housing and hold it for 3 seconds while the isolator is running. The LED flashes white, the saved settings are erased and it restarts on the defaults. *Don’t* hold BOOT while powering up: that starts the chip’s flashing mode instead (just power-cycle to leave it).
-- **Damaged settings:** saved settings are checked (version, checksum, every field) at every boot; if they fail, the board runs the factory defaults and the top label says the saved settings were invalid. Settings saved by older firmware are upgraded automatically.
+- **Damaged settings:** saved settings are kept twice (firmware 2.11.2+) and checked (version, checksum, every field) at every boot. If the main copy fails, the board runs the backup copy, rewrites the main one and the top label says so; only if both fail does it run the factory defaults, and the top label says the saved settings were invalid. Settings saved by older firmware are upgraded automatically.
 - **Backups:** More… → Export settings to a file. Keep one before big changes.
 
 

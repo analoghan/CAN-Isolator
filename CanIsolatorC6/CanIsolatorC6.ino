@@ -143,7 +143,7 @@
 #include "nvs_flash.h"
 #include "mbedtls/base64.h"
 
-#define FW_VERSION_STR "2.11.1"
+#define FW_VERSION_STR "2.11.2"
 static const char    *FW_NAME       = "CanIsolatorC6";
 static const char    *FW_VERSION    = FW_VERSION_STR;
 // Marker the config tool looks for in a .bin before updating, so it can show
@@ -297,7 +297,7 @@ static_assert(offsetof(Config, numXf) == offsetof(Config, hwFilterA) + 32, "sett
 static_assert(sizeof(Config) == 8744, "settings layout changed");
 
 // Where the running settings came from (reported to the tool).
-enum CfgSource : uint8_t { SRC_DEFAULTS, SRC_SAVED, SRC_SAVED_BAD };
+enum CfgSource : uint8_t { SRC_DEFAULTS, SRC_SAVED, SRC_SAVED_BAD, SRC_SAVED_BACKUP };
 
 // ---------------------------------------------------------------------------
 // FACTORY DEFAULTS (edit these to change what a fresh / reset board runs)
@@ -419,7 +419,7 @@ struct CachedFrame {
 };
 static CachedFrame frameCache[MAX_CACHED];
 
-// Called for every received frame, before routing.
+// Called for every received data frame (not remote frames), before routing.
 static void cacheUpdate(uint8_t bus, const CAN_message_t &m, uint32_t now) {
   for (uint8_t i = 0; i < numCached; i++) {
     const CacheDef &c = cacheIds[i];
@@ -885,10 +885,20 @@ static HOT int findRouteSlow(uint32_t id, bool ext, uint8_t dirBit) {
 // possible standard ID, per direction, recomputed whenever the routes change.
 static int16_t stdRouteIndex[2][2048];   // [0] = A->B, [1] = B->A; -1 = no route
 
+// Filled from the last route to the first, so where routes overlap the
+// earliest one wins, as in findRouteSlow(). Work: the total size of the
+// 11-bit routes, not 2048 IDs x every route.
 static void buildRouteIndex() {
-  for (uint16_t id = 0; id < 2048; id++) {
-    stdRouteIndex[0][id] = (int16_t)findRouteSlow(id, false, A_TO_B);
-    stdRouteIndex[1][id] = (int16_t)findRouteSlow(id, false, B_TO_A);
+  memset(stdRouteIndex, 0xFF, sizeof(stdRouteIndex));   // -1
+  for (int i = (int)cfg.numRoutes - 1; i >= 0; i--) {
+    const RouteCfg &r = cfg.routes[i];
+    if (r.ext) continue;
+    uint32_t last = r.idLast ? r.idLast : r.idFirst;
+    if (last > 2047) last = 2047;
+    for (uint32_t id = r.idFirst; id <= last; id++) {
+      if (r.dir & A_TO_B) stdRouteIndex[0][id] = (int16_t)i;
+      if (r.dir & B_TO_A) stdRouteIndex[1][id] = (int16_t)i;
+    }
   }
 }
 
@@ -1176,7 +1186,7 @@ static HOT void handleFrame(uint8_t src, const CAN_message_t &rxRaw, uint32_t no
     uint32_t waitUs = ((uint32_t)(esp_timer_get_time() / 100) - rx.t100us) * 100;
     if (waitUs > diagRxWaitUs) diagRxWaitUs = waitUs;
   }
-  cacheUpdate(src, rx, now);
+  if (!rx.flags.remote) cacheUpdate(src, rx, now);   // a remote frame carries no data: keep the last real one
   if (sniffOn) sniffRecord(src, rx);
   if (monOn) monRecord(1 << src, rx, rx.t100us);
   if (anyGenEnabled && isGeneratedCopy(src, rx)) { stats[src].filtered++; return; }
@@ -1467,9 +1477,11 @@ static void updateLed(uint32_t now) {
 // ---------------------------------------------------------------------------
 // Configuration: defaults, checking, applying, flash storage
 // ---------------------------------------------------------------------------
-static const char *const CFG_SOURCE_NAMES[] = { "defaults", "saved", "defaults (saved settings were invalid)" };
+static const char *const CFG_SOURCE_NAMES[] = { "defaults", "saved", "defaults (saved settings were invalid)", "saved (backup copy: the main copy was damaged and has been rewritten)" };
 static CfgSource cfgSource = SRC_DEFAULTS;
 static bool      haveSaved = false;     // flash holds a valid config
+static bool      savedBad  = false;     // flash holds settings that failed their checks
+static Config    savedRam;              // = flash while haveSaved: 'get saved' never reads flash (which would hold up forwarding)
 static uint32_t  savedCrc  = 0;         // its CRC (to tell whether RAM differs)
 static uint32_t  defaultsCrc = 0;       // CRC of the factory defaults
 
@@ -1774,7 +1786,9 @@ static bool needsRestart() {
 // (the saved settings, or the factory defaults if nothing is saved).
 static bool isDirty() { return cfgCrc(cfg) != (haveSaved ? savedCrc : defaultsCrc); }
 
-static const char *PREFS_NS = "isolator", *PREFS_KEY = "cfg";
+// Saved twice: "cfg", then the same bytes as "cfg2" (2.11.2+). Each write is
+// atomic in NVS; if the main copy ever fails its checks the backup is used.
+static const char *PREFS_NS = "isolator", *PREFS_KEY = "cfg", *PREFS_KEY2 = "cfg2";
 static const char *CFG_PART = "isocfg";        // settings partition (partitions.csv); nullptr = default 'nvs'
 static bool cfgPartOk = false;                 // isocfg usable (else settings stay in the default area)
 
@@ -1798,18 +1812,28 @@ static void cfgPartInit() {
 static const size_t CFG_V2_SIZE = offsetof(Config, hwFilterA) + 4;   // layout 2 ended with the CRC here
 static const size_t CFG_V3_SIZE = offsetof(Config, numXf) + 4;       // layout 3 likewise
 
-// Loads the saved config into 'out' if it exists and passes every check.
-static bool loadSaved(Config &out, bool &existed, bool legacy = false) {
+static bool currentOk(const Config &c) {
+  char err[64];
+  return c.magic == CFG_MAGIC && c.version == CFG_VERSION && c.size == sizeof(Config) &&
+         c.crc == cfgCrc(c) && validateConfig(c, err, sizeof(err));
+}
+
+// Loads the saved config into 'out' if it exists and passes every check:
+// the main copy, else the backup copy ('fromBackup'). 'backupMissing': the
+// main copy is fine but there is no identical backup yet.
+static bool loadSaved(Config &out, bool &existed, bool legacy = false, bool *fromBackup = nullptr, bool *backupMissing = nullptr) {
   Preferences p;
   existed = false;
+  if (fromBackup) *fromBackup = false;
+  if (backupMissing) *backupMissing = false;
   if (!prefsOpen(p, true, legacy)) return false;   // namespace doesn't exist yet
   size_t n = p.getBytesLength(PREFS_KEY);
-  existed = n > 0;
+  const size_t n2 = legacy ? 0 : p.getBytesLength(PREFS_KEY2);
+  existed = n > 0 || n2 > 0;
   bool ok = false;
   char err[64];
   if (n == sizeof(Config) && p.getBytes(PREFS_KEY, &out, sizeof(Config)) == sizeof(Config)) {
-    ok = out.magic == CFG_MAGIC && out.version == CFG_VERSION && out.size == sizeof(Config) &&
-         out.crc == cfgCrc(out) && validateConfig(out, err, sizeof(err));
+    ok = currentOk(out);
   } else if ((n == CFG_V2_SIZE || n == CFG_V3_SIZE) && p.getBytes(PREFS_KEY, &out, n) == n) {
     // Saved by firmware 2.2 (layout 2) or 2.3-2.4 (layout 3): the same fields
     // as now up to that point, then the CRC. Keep everything and add the
@@ -1825,6 +1849,12 @@ static bool loadSaved(Config &out, bool &existed, bool legacy = false) {
       ok = validateConfig(out, err, sizeof(err));
     }
   }
+  if (!legacy && n2 == sizeof(Config)) {
+    static Config b;                              // 8.7 KB: not on the stack
+    const bool bOk = p.getBytes(PREFS_KEY2, &b, sizeof(Config)) == sizeof(Config) && currentOk(b);
+    if (!ok && bOk) { out = b; ok = true; if (fromBackup) *fromBackup = true; }
+    else if (ok && backupMissing && (!bOk || memcmp(&b, &out, sizeof(Config)))) *backupMissing = true;
+  } else if (ok && !legacy && backupMissing) *backupMissing = true;
   p.end();
   return ok;
 }
@@ -1835,8 +1865,9 @@ static bool saveConfig() {
   Preferences p;
   if (!prefsOpen(p, false)) return false;
   bool ok = p.putBytes(PREFS_KEY, &cfg, sizeof(Config)) == sizeof(Config);
+  ok = ok && p.putBytes(PREFS_KEY2, &cfg, sizeof(Config)) == sizeof(Config);   // only once the main copy is good
   p.end();
-  if (ok) { haveSaved = true; savedCrc = cfg.crc; cfgSource = SRC_SAVED; }
+  if (ok) { haveSaved = true; savedBad = false; savedRam = cfg; savedCrc = cfg.crc; cfgSource = SRC_SAVED; }
   return ok;
 }
 
@@ -1845,7 +1876,7 @@ static bool eraseSaved() {
   if (!prefsOpen(p, false)) return false;
   bool ok = p.clear();
   p.end();
-  if (ok) haveSaved = false;
+  if (ok) haveSaved = savedBad = false;
   return ok;
 }
 
@@ -2635,10 +2666,8 @@ static void handleCommand(char *line) {
   else if (!strcmp(cmd, "get")) {
     p = skipSpaces(p);
     if (!strcmp(p, "saved")) {                     // what flash holds (for "review before saving")
-      static Config savedCopy;
-      bool existed;
-      if (loadSaved(savedCopy, existed)) { normalizeConfig(savedCopy); sendConfig(savedCopy, false); }
-      else { lbStart(); lbf("{\"t\":\"cfg\",\"which\":\"saved\",\"none\":1,\"bad\":%u}", existed); lbSend(); }
+      if (haveSaved) sendConfig(savedRam, false);
+      else { lbStart(); lbf("{\"t\":\"cfg\",\"which\":\"saved\",\"none\":1,\"bad\":%u}", savedBad); lbSend(); }
     } else sendConfig(cfg, true);
   }
   else if (!strcmp(cmd, "ev")) sendEvents();
@@ -2757,9 +2786,8 @@ static void handleCommand(char *line) {
     else replyErr("save", "flash write failed");
   }
   else if (!strcmp(cmd, "revert")) {
-    bool existed;
-    if (loadSaved(staging, existed)) { cfg = staging; runConfig(SRC_SAVED); }
-    else { loadDefaults(cfg); runConfig(existed ? SRC_SAVED_BAD : SRC_DEFAULTS); }
+    if (haveSaved) { cfg = savedRam; runConfig(SRC_SAVED); }      // the RAM copy: no flash read
+    else { loadDefaults(cfg); runConfig(savedBad ? SRC_SAVED_BAD : SRC_DEFAULTS); }
     replyOk("revert");
   }
   else if (!strcmp(cmd, "defaults")) { loadDefaults(cfg); runConfig(SRC_DEFAULTS); replyOk("defaults"); }
@@ -3086,18 +3114,25 @@ void setup() {
     if (loadSaved(staging, legacyExisted, true)) fromLegacy = true;
     existed = legacyExisted;
   }
-  if (fromLegacy || loadSaved(staging, existed)) {
+  bool fromBackup = false, backupMissing = false;
+  if (fromLegacy || loadSaved(staging, existed, false, &fromBackup, &backupMissing)) {
     cfg = staging;
     normalizeConfig(cfg);
     haveSaved = true;
+    savedRam  = cfg;
     savedCrc  = cfgCrc(cfg);
     cfgSource = SRC_SAVED;
+    // Before CAN starts: repair a damaged main copy, or add the backup copy
+    // to settings saved by older firmware (both copies are written).
+    if ((fromBackup || backupMissing) && !fromLegacy) saveConfig();
+    if (fromBackup) cfgSource = SRC_SAVED_BACKUP;
     if (fromLegacy && saveConfig()) {           // move to isocfg, then clear the old copy
       Preferences old;
       if (old.begin(PREFS_NS, false)) { old.clear(); old.end(); }
     }
   } else {
     loadDefaults(cfg);
+    savedBad  = existed;
     cfgSource = existed ? SRC_SAVED_BAD : SRC_DEFAULTS;
   }
 
