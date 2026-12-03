@@ -21,12 +21,12 @@ FRONT_Z = (7.95, 26.63)                              # front face of a port: bas
 LABELS = ['1A', '1B', '2B', '3B', '4B', '5B']        # port 1 .. port 6
 LABEL_H, LABEL_ZC = 6.5, 16.5                        # cap height and centre height of the etched text
 
-C_TOP = np.array([176, 58, 79]) / 255     # maroon
-C_TRAY = np.array([150, 154, 160]) / 255
+C_TOP = np.array([56, 56, 60]) / 255      # black housing (lifted a little so its shape reads)
+C_TRAY = C_TOP
 C_BOARD = np.array([46, 122, 70]) / 255
 C_LIP = {0: np.array([240, 240, 238]) / 255}          # port 1 white, others black
-C_LIP_B = np.array([34, 34, 36]) / 255
-C_ETCH = np.array([238, 214, 219]) / 255
+C_LIP_B = np.array([22, 22, 24]) / 255
+C_ETCH = np.array([200, 200, 204]) / 255   # laser mark on black: light grey
 
 def port_of(x):
     i = np.floor((x - PORT_X0) / PORT_PITCH).astype(int)

@@ -48,7 +48,7 @@ Rev C1 replaces rev C. Rev C's files remain only in the git history.
 | 1 (far end from USB) | **1A** | White | CAN0 | Bus A, chassis side |
 | 2–6 (Port 6 next to USB) | **1B**, **2B**, **3B**, **4B**, **5B** | Black | CAN1 | Bus B, standalone ECU |
 
-Each port is laser-etched with its label on its front face, and the top lip of each port is printed in a contrasting colour: **white for the single port (1A)**, black for the five (1B–5B). The colour tells the two groups apart at a glance, even with plugs fitted and the labels out of sight. The number counts ports within a bus, the letter is the bus. 1B–5B are all the same bus, so it doesn't matter which of them a device uses.
+Each port is laser-etched with its label on its front face. The housing is black, and the single port (1A) has a **white** top lip; the five (1B–5B) have black lips, like the rest of the housing. The white lip picks out the single port at a glance, even with plugs fitted and the labels out of sight. The number counts ports within a bus, the letter is the bus. 1B–5B are all the same bus, so it doesn't matter which of them a device uses.
 
 The letters match the default connectors. If the five-port side should be the chassis side, use **Bus settings → Connectors → Swapped**, save and restart: the 1A port then carries Bus B and 1B–5B carry Bus A, so the etched letters no longer match the bus names in the config tool.
 
@@ -103,7 +103,7 @@ The six sets of DTM contacts aren't in the parts list. You need 24 pins; the Ope
 
 Print in a heat-resistant material such as ASA. Print a trial of one port first if your printer's fit is unproven: a DTM06-4S plug must latch. The printed ports don't hold the DTM seal, so the housing **isn't waterproof**. Keep it inside the cabin.
 
-**Port marking.** Print the top lip of Port 1 (the port farthest from USB) in white and the lips of Ports 2–6 in black. Then laser-etch the labels on the front face of each port: **1A** on Port 1, then **1B, 2B, 3B, 4B, 5B** towards USB. The [laser jig](laser_jig/README.md) holds two housings with the port faces up for this. The STL files are one colour and don't include the labels.
+**Port marking.** Print the housing in black, with the top lip of Port 1 (the port farthest from USB) in white. Then laser-etch the labels on the front face of each port: **1A** on Port 1, then **1B, 2B, 3B, 4B, 5B** towards USB. The [laser jig](laser_jig/README.md) holds two housings with the port faces up for this. The STL files are one colour and don't include the labels.
 
 <p align="center"><img src="../docs/images/gateway7-exploded.png" width="640" alt="Exploded view: top with the labelled ports, board, tray"></p>
 
@@ -189,7 +189,7 @@ cd Gateway7/scripts
 | `finish_pcb7.py` | Imports the routing, adds ground pours, stitching and labels |
 | `make_fab7.sh`, `bom_cpl7.py`, `pin1_map.py` | Gerbers, drill files, parts list, placement and pin-1 map |
 | `housing_c1.py`, `housing_src/` | Makes the rev C1 housing from the rev C STL files (needs `trimesh` and `manifold3d`) |
-| `render_housing7.py` | Draws the housing images in `docs/images/` with the port lips and labels (needs `trimesh`, `pillow`, `networkx` and KiCad) |
+| `render_housing7.py` | Draws the housing images in `docs/images/`: black housing, port lips and labels (needs `trimesh`, `pillow`, `networkx` and KiCad) |
 
 If you change a part's value in KiCad, change it in `gen_sch7.py` and `gen_parts7.json` too, or the next rebuild puts the old value back.
 
