@@ -92,7 +92,7 @@ The isolator splits the network in two:
    <img src="docs/images/screen-start.png" width="640" alt="Start screen of the config tool">
 
 4. **Wire it in:**
-   - Bus A (Port 1) goes to the chassis side and Bus B (Ports 2–6) to the ECU. Swap them under **Bus settings** if you need the five ports on the chassis side.
+   - Bus A (Port 1, labelled **1A** with a white lip) goes to the chassis side and Bus B (Ports 2–6, labelled **1B–5B** with black lips) to the ECU. Swap them under **Bus settings** if you need the five ports on the chassis side.
    - Bus B needs the board's 120 Ω termination if the board is at the end of that bus (it usually is): turn it on under **Bus settings**.
    - The Status tab should show both buses *Active*.
 
@@ -101,9 +101,9 @@ The isolator splits the network in two:
 
 ## Hardware
 
-<p align="center"><img src="docs/images/gateway7-housing.png" width="600" alt="Gateway7: six DTM ports in a 3D-printed housing"></p>
+<p align="center"><img src="docs/images/gateway7-housing.png" width="600" alt="Gateway7: six DTM ports in a 3D-printed housing, labelled 1A and 1B to 5B"></p>
 
-**[Gateway7](Gateway7)** is the board this project runs on: six DTM 4-pin ports (one on the first bus, five on the second), an ESP32-C6, switchable termination, 12 V or USB power, and a printable housing. The folder has the KiCad project, manufacturing files, housing models, and the [build and first power-up guide](Gateway7/README.md).
+**[Gateway7](Gateway7)** is the board this project runs on: six DTM 4-pin ports (1A on the first bus, 1B–5B on the second), an ESP32-C6, switchable termination, 12 V or USB power, and a printable housing. The folder has the KiCad project, manufacturing files, housing models, and the [build and first power-up guide](Gateway7/README.md).
 
 > [!NOTE]
 > Gateway7 rev C1 is the planned production design and **hasn't been tested yet**. Its termination control (firmware 2.9+) and Bluetooth monitoring (2.11) haven't been run on it either; 2.11 has been tested on the CANipulator board.

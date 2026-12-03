@@ -5,7 +5,7 @@
 > [!IMPORTANT]
 > Rev C1 is the build to order. It passes KiCad's checks, but **it hasn't been tested on real hardware yet**. Order a small batch first, and work through [First power-up](#first-power-up) before connecting it to a car. Rev C is deprecated.
 
-<p align="center"><img src="../docs/images/gateway7-housing.png" width="640" alt="Gateway7 housing with six DTM ports"></p>
+<p align="center"><img src="../docs/images/gateway7-housing.png" width="640" alt="Gateway7 housing with six DTM ports: 1A with a white lip, 1B to 5B with black lips"></p>
 
 ## What changed from rev C (deprecated)
 
@@ -34,7 +34,7 @@ Rev C1 replaces rev C. Rev C's files remain only in the git history.
 |---|---|
 | Processor | ESP32-C6-MINI-1U-H4 (4 MB flash, 105 °C part) |
 | CAN | 2 × TCAN3414 (±58 V bus fault), PESD2CAN protection on each bus |
-| Ports | 6 × DTM04 4-pin: Port 1 = CAN0, Ports 2–6 = CAN1 (one bus, wired in parallel) |
+| Ports | 6 × DTM04 4-pin: Port 1 (label **1A**, white lip) = CAN0, Ports 2–6 (labels **1B–5B**, black lips) = CAN1 (one bus, wired in parallel) |
 | Termination | 120 Ω nominal per bus (110 Ω + relay), switched by firmware 2.9 or newer, off by default |
 | Logic supply | From the ports' 12 V: 500 mA fuse, bidirectional 33 V TVS, reverse-blocking diode, LMR16006Y-Q1 buck to 3.3 V. USB can power the logic on its own |
 | USB-C | Settings and firmware, on the end next to Port 6 |
@@ -43,12 +43,14 @@ Rev C1 replaces rev C. Rev C's files remain only in the git history.
 
 ## Ports and buses
 
-| Port | Connector | Default bus |
-|---|---|---|
-| 1 (far end from USB) | CAN0 | Bus A, chassis side |
-| 2–6 | CAN1 | Bus B, standalone ECU |
+| Port | Label | Lip | Connector | Default bus |
+|---|---|---|---|---|
+| 1 (far end from USB) | **1A** | White | CAN0 | Bus A, chassis side |
+| 2–6 (Port 6 next to USB) | **1B**, **2B**, **3B**, **4B**, **5B** | Black | CAN1 | Bus B, standalone ECU |
 
-If the five-port side should be the chassis side, use **Bus settings → Connectors → Swapped**, save and restart.
+Each port is laser-etched with its label on its front face, and the top lip of each port is printed in a contrasting colour: **white for the single port (1A)**, black for the five (1B–5B). The colour tells the two groups apart at a glance, even with plugs fitted and the labels out of sight. The number counts ports within a bus, the letter is the bus. 1B–5B are all the same bus, so it doesn't matter which of them a device uses.
+
+The letters match the default connectors. If the five-port side should be the chassis side, use **Bus settings → Connectors → Swapped**, save and restart: the 1A port then carries Bus B and 1B–5B carry Bus A, so the etched letters no longer match the bus names in the config tool.
 
 Every port has the same four contacts, marked on the top of the board with the DTM cavity number:
 
@@ -67,7 +69,7 @@ Every port has the same four contacts, marked on the top of the board with the D
 
 ## Termination
 
-Switch it under **Bus settings → 120 Ω termination**: one switch for Port 1, one for Ports 2–6. Turn it on only if the board is at a physical end of that bus. With several devices on ports 2–6, plan termination for the whole harness.
+Switch it under **Bus settings → 120 Ω termination**: one switch for Port 1 (1A), one for Ports 2–6 (1B–5B). Turn it on only if the board is at a physical end of that bus. With several devices on ports 2–6, plan termination for the whole harness.
 
 The terminators are open whenever the board is off, restarting or being flashed, and on firmware older than 2.9. The firmware sets them again each time it starts. It can't measure them.
 
@@ -101,7 +103,9 @@ The six sets of DTM contacts aren't in the parts list. You need 24 pins; the Ope
 
 Print in a heat-resistant material such as ASA. Print a trial of one port first if your printer's fit is unproven: a DTM06-4S plug must latch. The printed ports don't hold the DTM seal, so the housing **isn't waterproof**. Keep it inside the cabin.
 
-<p align="center"><img src="../docs/images/gateway7-exploded.png" width="640" alt="Exploded view: top, board, tray"></p>
+**Port marking.** Print the top lip of Port 1 (the port farthest from USB) in white and the lips of Ports 2–6 in black. Then laser-etch the labels on the front face of each port: **1A** on Port 1, then **1B, 2B, 3B, 4B, 5B** towards USB. The [laser jig](laser_jig/README.md) holds two housings with the port faces up for this. The STL files are one colour and don't include the labels.
+
+<p align="center"><img src="../docs/images/gateway7-exploded.png" width="640" alt="Exploded view: top with the labelled ports, board, tray"></p>
 
 ### 3. Flash it
 
@@ -150,7 +154,8 @@ LED GPIO8, BOOT GPIO9, USB GPIO12/13. Wi-Fi and Bluetooth aren't used. The modul
 | `Gateway7.kicad_sym`, `Gateway.pretty/` | Symbols and footprints used |
 | [`review/schematic_revC1.pdf`](review/schematic_revC1.pdf) | Schematic to read without KiCad |
 | `3d/DTM4CanGateway7.step` | 3D model of the board (the ESP32 module has no 3D model) |
-| `GW7_Top.stl`, `GW7_Tray.stl` | Housing |
+| `GW7_Top.stl`, `GW7_Tray.stl` | Housing (one colour, no labels: see [Port marking](#2-print-the-housing)) |
+| `laser_jig/` | Jig for etching the port labels on an xTool F1 Ultra |
 | `fab/` | Manufacturing files |
 | `scripts/` | Generators used to make rev C1: see [below](#regenerating-the-board) |
 
@@ -184,6 +189,7 @@ cd Gateway7/scripts
 | `finish_pcb7.py` | Imports the routing, adds ground pours, stitching and labels |
 | `make_fab7.sh`, `bom_cpl7.py`, `pin1_map.py` | Gerbers, drill files, parts list, placement and pin-1 map |
 | `housing_c1.py`, `housing_src/` | Makes the rev C1 housing from the rev C STL files (needs `trimesh` and `manifold3d`) |
+| `render_housing7.py` | Draws the housing images in `docs/images/` with the port lips and labels (needs `trimesh`, `pillow`, `networkx` and KiCad) |
 
 If you change a part's value in KiCad, change it in `gen_sch7.py` and `gen_parts7.json` too, or the next rebuild puts the old value back.
 
