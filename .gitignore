@@ -28,3 +28,6 @@ package-lock.json
 
 # Python
 __pycache__/
+
+# Fusion 360 sources: large, kept out of the repo
+*.f3d
