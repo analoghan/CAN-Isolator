@@ -233,7 +233,6 @@ Measured on the bench with firmware 2.8.0 on an earlier ESP32-C6 board (not yet 
 | [`Firmware/`](Firmware) | Prebuilt app images for **More… → Update firmware**. Every build copies its image here. |
 | [`docs/`](docs) | [User guide](docs/USER-GUIDE.md) (generated from the in-page help), [roadmap](docs/ROADMAP.md) and images. |
 | [`tools/`](tools) | `export-guide.js` regenerates the user guide from the page. |
-| [`Gateway7Test/`](Gateway7Test) | Bench bring-up test for a new Gateway7 board: CAN self test, control pins, termination relays, cross test. |
 
 ### Building
 

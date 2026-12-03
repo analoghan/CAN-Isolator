@@ -31,3 +31,6 @@ __pycache__/
 
 # Fusion 360 sources: large, kept out of the repo
 *.f3d
+
+# Gateway7 bench test firmware: kept locally, not in the repo
+Gateway7Test/

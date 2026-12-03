@@ -122,13 +122,11 @@ If the computer doesn't see the board, hold BOOT, press and release RESET, then 
 
 ## First power-up
 
-The [`Gateway7Test/`](../Gateway7Test) firmware automates much of this: `cd Gateway7Test && pio run -t upload && pio device monitor`. **Bench only:** it transmits by itself at power-up. Steps 1 and 3 still need a meter. It hasn't been run on a board yet, so treat its pass limits as provisional. Flash `CanIsolatorC6` again afterwards.
-
 1. **Before power:** check there is no short between 12V and GND, 3.3 V and GND, or 12V and either CAN line. Check that all 12V contacts are connected together, and the same for GND.
 2. **USB only:** the 3.3 V rail should read about 3.3 V. With the isolator firmware, connect the config tool: **Bus settings** should show *120 Ω termination*.
 3. **12 V only,** from a supply limited to about 200 mA: check 3.3 V again.
-4. **Termination:** with nothing on the ports, press `t` in Gateway7Test (or switch each terminator and watch the CAN signal on a scope). Port 1 and Ports 2–6 must be independent. With the board unpowered, neither should show a 120 Ω path.
-5. **CAN:** join Port 1 to Port 2 (CAN+ to CAN+, CAN− to CAN−) and press `x` in Gateway7Test. Or, with the isolator firmware and at least one terminator on, use **Send test frames** and check they are received on the other bus with no errors climbing. Set the routes so frames can't loop.
+4. **Termination:** with nothing on the ports, switch each terminator and watch the CAN signal on a scope. Port 1 and Ports 2–6 must be independent. With the board unpowered, neither should show a 120 Ω path.
+5. **CAN:** join Port 1 to Port 2 (CAN+ to CAN+, CAN− to CAN−). With at least one terminator on, use **Send test frames** and check they are received on the other bus with no errors climbing. Set the routes so frames can't loop.
 6. **Settings:** save, power-cycle, and check that routes and termination come back.
 
 ## Status LED and buttons
