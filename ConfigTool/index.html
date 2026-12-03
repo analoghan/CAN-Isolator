@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>CAN Isolator Config</title>
+<title>CANisolator Config</title>
 <style>
   :root {
     --bg: #eef1f5; --panel: #ffffff; --ink: #111827; --muted: #4a5563; --line: #d3d9e1;
@@ -258,7 +258,7 @@
 <body>
 
 <header>
-  <h1><svg width="26" height="20" viewBox="0 0 26 20" aria-hidden="true"><rect x="1" y="3" width="7" height="14" rx="2" fill="var(--busA)"/><rect x="18" y="3" width="7" height="14" rx="2" fill="var(--busB)"/><path d="M13 4l5 6-5 6-5-6z" fill="var(--iso)"/></svg>CAN Isolator</h1>
+  <h1><svg width="26" height="20" viewBox="0 0 26 20" aria-hidden="true"><rect x="1" y="3" width="7" height="14" rx="2" fill="var(--busA)"/><rect x="18" y="3" width="7" height="14" rx="2" fill="var(--busB)"/><path d="M13 4l5 6-5 6-5-6z" fill="var(--iso)"/></svg>CANisolator</h1>
   <span id="connPill" class="pill"><span class="dot"></span><span>Not connected</span></span>
   <span id="cfgPill" class="pill" hidden></span>
   <span id="fwInfo" class="muted" style="font-size:12.5px"></span>
@@ -442,7 +442,7 @@ async function openPort(port, quiet, keepEdits) {
     startPolling();
     if (!quiet) toast('Connected to ' + h.fw + ' ' + h.ver);
   } catch (e) {
-    if (!quiet) toast(e.message + (port.ble ? '. The board may be in use over USB, or not paired.' : '. Is this a CAN isolator running firmware 2.0 or newer?'), true);
+    if (!quiet) toast(e.message + (port.ble ? '. The board may be in use over USB, or not paired.' : '. Is this a CANisolator running firmware 2.0 or newer?'), true);
     await disconnect();
     render();
     return false;
@@ -963,7 +963,7 @@ function updateHeader() {
   cp.lastElementChild.textContent = state.connected ? 'Connected' : 'Not connected';
   $('#btnConnect').textContent = state.connected ? 'Disconnect' : 'Connect';
   const bn = state.connected ? state.hello?.name || '' : '';
-  document.title = (bn ? bn + ' · ' : '') + 'CAN Isolator Config';
+  document.title = (bn ? bn + ' · ' : '') + 'CANisolator Config';
   if (state.connected) cp.lastElementChild.textContent = (bleMode() ? 'Bluetooth, monitoring only' : 'Connected') + (bn ? ': ' + bn : '');
   updateBle();
   $('#fwInfo').textContent = state.hello && state.connected ? `${state.hello.fw} ${state.hello.ver} · last reset: ${state.hello.reset}` : '';
@@ -2516,7 +2516,7 @@ function inspectFirmware(bytes) {
     return { error: 'This is a full-flash image (bootloader + partitions + app). Use the app image instead: Firmware/CanIsolatorC6-<version>.bin, or firmware.bin from the PlatformIO build folder.' };
   const text = new TextDecoder('latin1').decode(bytes);
   const m = /CANISO-FW:([A-Za-z0-9_]+):([^:\x00]{1,32}):/.exec(text);
-  if (!m) return { error: 'This firmware doesn’t carry the CAN isolator marker (firmware 2.4 or newer), so it may not be isolator firmware. Refusing to install it.' };
+  if (!m) return { error: 'This firmware doesn’t carry the CANisolator marker (firmware 2.4 or newer), so it may not be isolator firmware. Refusing to install it.' };
   if (m[1] !== 'CanIsolatorC6') return { error: `This is firmware for “${m[1]}”, not CanIsolatorC6.` };
   const max = state.hello?.otaMax;
   if (max && bytes.length > max) return { error: `The image is ${bytes.length.toLocaleString()} bytes; the update slot holds ${max.toLocaleString()}.` };
@@ -2973,7 +2973,7 @@ function xfOut(x, xi) {
 // Static, trusted content (written here, never from the board), so innerHTML is fine.
 const HELP = [
   { id: 'start', group: 'Basics', title: 'Getting started', html: `
-<p>This page sets up and watches the CAN isolator (Gateway7 board) over its USB-C cable. Everything runs in this page: nothing is installed and nothing goes to the internet.</p>
+<p>This page sets up and watches the CANisolator (Gateway7 board) over its USB-C cable. Everything runs in this page: nothing is installed and nothing goes to the internet.</p>
 <ol>
 <li><b>Use Chrome or Edge</b> on a Mac, Windows or Linux computer. Safari and Firefox can’t talk to USB serial devices, and phones and tablets can’t either. In the ConfigTool folder, double-click <code>Open Config Tool.command</code> (Mac) or <code>Open Config Tool.bat</code> (Windows): it opens the page in Chrome, or Edge if Chrome isn’t installed.</li>
 <li><b>Close other serial programs</b> (PlatformIO monitor, Arduino IDE serial monitor). Only one program can use the port at a time.</li>
@@ -3177,7 +3177,7 @@ const HELP = [
 <ol><li>Connect by USB, with the engine off: writing flash can pause forwarding for a moment.</li><li>Open <b>Bus settings → Bluetooth monitoring</b>, click <b>Turn Bluetooth on</b>, then <b>Restart now</b>.</li></ol>
 <p><b>Turn Bluetooth off</b> (then a restart) switches the radio off again. The setting stays with the board: settings files don’t carry it and a factory reset keeps it.</p>
 <h4>Pair a computer (once)</h4>
-<ol><li>Over USB, in <b>Bus settings → Bluetooth monitoring</b>, click <b>Allow pairing…</b>. The page shows a 6-digit code; pairing is open for 3 minutes.</li><li>On the computer to pair (this one too): <b>Disconnect</b> USB in the page, wait a few seconds, click <b>Bluetooth…</b>, choose the board (its name, or “CAN Isolator”, and the last four characters of its hardware ID), and type the code when asked.</li></ol>
+<ol><li>Over USB, in <b>Bus settings → Bluetooth monitoring</b>, click <b>Allow pairing…</b>. The page shows a 6-digit code; pairing is open for 3 minutes.</li><li>On the computer to pair (this one too): <b>Disconnect</b> USB in the page, wait a few seconds, click <b>Bluetooth…</b>, choose the board (its name, or “CANisolator” (“CAN Isolator” before firmware 2.11.4), and the last four characters of its hardware ID), and type the code when asked.</li></ol>
 <p>Each code works once: if it’s typed wrong or pairing is cancelled, the board makes a new one (shown in the page over USB). Pairing closes after a success or after 3 minutes, and the rest of the time the board refuses every pairing request, so nobody nearby can pair or push out a paired computer. Up to three computers stay paired; <b>Forget all</b> removes them (then also remove the board in each computer’s Bluetooth settings).</p>
 <h4>Connect</h4>
 <ol><li>Disconnect USB in the page if it’s connected, and wait a few seconds.</li><li>Click <b>Bluetooth…</b> and choose the board. A paired computer connects without a code.</li></ol>
@@ -3611,7 +3611,7 @@ function dbcExportText(m, bus) {
     L.push('');
     cm.push(`CM_ BO_ ${rawId} "${q(msg.comment)}";`);
   }
-  return [...L, `CM_ "Frames the CAN isolator sends on Bus ${bus ? 'B (standalone ECU side)' : 'A (chassis side)'}. Exported ${new Date().toISOString().slice(0, 10)}.";`, ...cm, ...val, ''].join('\n');
+  return [...L, `CM_ "Frames the CANisolator sends on Bus ${bus ? 'B (standalone ECU side)' : 'A (chassis side)'}. Exported ${new Date().toISOString().slice(0, 10)}.";`, ...cm, ...val, ''].join('\n');
 }
 
 function dbcExportPanel() {

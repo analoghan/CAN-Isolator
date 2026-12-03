@@ -1,6 +1,6 @@
-# CAN Isolator config tool
+# CANisolator config tool
 
-`index.html` sets up the CAN isolator ([Gateway7](../Gateway7) board; firmware `CanIsolatorC6` 2.0 or newer) over USB-C.
+`index.html` sets up the CANisolator ([Gateway7](../Gateway7) board; firmware `CanIsolatorC6` 2.0 or newer) over USB-C.
 There's nothing to install.
 
 1. Open the page in **Chrome or Edge** (any Chromium browser with Web Serial) on a Mac, Windows or Linux computer.

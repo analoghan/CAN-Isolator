@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/images/logo.svg" width="96" alt="CAN Isolator logo">
+  <img src="docs/images/logo.svg" width="96" alt="CANisolator logo">
 </p>
 
-<h1 align="center">CAN Isolator</h1>
+<h1 align="center">CANisolator</h1>
 
 <p align="center">
   <b>A two-bus CAN gateway for cars running a standalone ECU.</b><br>

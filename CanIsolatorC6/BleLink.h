@@ -251,7 +251,7 @@ static void bleService() {
 static bool bleBegin(bool forget, const char *name, const char *mac) {
   bleIn = xStreamBufferCreate(2048, 1); bleOut = xStreamBufferCreate(4096, 1);
   if (!bleIn || !bleOut) return false;
-  snprintf(bleAdvName, sizeof(bleAdvName), "%s %s", name[0] ? name : "CAN Isolator", mac + 8);
+  snprintf(bleAdvName, sizeof(bleAdvName), "%s %s", name[0] ? name : "CANisolator", mac + 8);
   bleForgetAtStart = forget;
   if (nimble_port_init() != ESP_OK) return false;
   ble_npl_event_init(&bleForgetEv, bleForgetEvFn, nullptr);

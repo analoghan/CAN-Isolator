@@ -1,5 +1,5 @@
 @echo off
-rem Opens the CAN Isolator config tool in Chrome, or Edge if Chrome is not installed.
+rem Opens the CANisolator config tool in Chrome, or Edge if Chrome is not installed.
 rem (The page needs Web Serial, which Chrome and Edge have and Firefox does not.)
 set "PAGE=%~dp0index.html"
 for %%B in ("%ProgramFiles%\Google\Chrome\Application\chrome.exe" "%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe" "%LocalAppData%\Google\Chrome\Application\chrome.exe") do (

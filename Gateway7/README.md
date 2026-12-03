@@ -1,6 +1,6 @@
 # Gateway7 hardware
 
-**DTM4 CAN Gateway 7, rev C1**: the CAN Isolator board, with six DTM 4-pin ports, an ESP32-C6, two CAN transceivers, switchable 120 Ω termination and a 3D-printed housing.
+**DTM4 CAN Gateway 7, rev C1**: the CANisolator board, with six DTM 4-pin ports, an ESP32-C6, two CAN transceivers, switchable 120 Ω termination and a 3D-printed housing.
 
 > [!IMPORTANT]
 > Rev C1 is the build to order. It passes KiCad's checks, but **it hasn't been tested on real hardware yet**. Order a small batch first, and work through [First power-up](#first-power-up) before connecting it to a car. Rev C is deprecated.

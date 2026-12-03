@@ -1,5 +1,5 @@
 #!/bin/bash
-# Opens the CAN isolator config tool in Google Chrome (Safari can't talk to USB serial devices).
+# Opens the CANisolator config tool in Google Chrome (Safari can't talk to USB serial devices).
 DIR="$(cd "$(dirname "$0")" && pwd)"
 if [ -d "/Applications/Google Chrome.app" ]; then
   open -a "Google Chrome" "$DIR/index.html"
