@@ -12874,7 +12874,7 @@
 			(justify mirror)
 		)
 	)
-	(gr_text "12V 5A MAX, FUSED UPSTREAM"
+	(gr_text "12V 2.5A MAX, FUSED UPSTREAM"
 		(at 98 32.6 0)
 		(layer "B.SilkS")
 		(uuid "7794bc4c-011a-457c-8b2e-5cf306fef565")

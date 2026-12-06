@@ -1,12 +1,12 @@
 G04 #@! TF.GenerationSoftware,KiCad,Pcbnew,10.0.8*
-G04 #@! TF.CreationDate,2026-11-29T20:10:09-05:00*
+G04 #@! TF.CreationDate,2026-12-06T11:41:41-05:00*
 G04 #@! TF.ProjectId,DTM4CanGateway7,44544d34-4361-46e4-9761-746577617937,C1*
 G04 #@! TF.SameCoordinates,Original*
 G04 #@! TF.FileFunction,Soldermask,Top*
 G04 #@! TF.FilePolarity,Negative*
 %FSLAX46Y46*%
 G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*
-G04 Created by KiCad (PCBNEW 10.0.8) date 2026-11-29 20:10:09*
+G04 Created by KiCad (PCBNEW 10.0.8) date 2026-12-06 11:41:41*
 %MOMM*%
 %LPD*%
 G01*

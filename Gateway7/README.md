@@ -23,7 +23,7 @@ Rev C1 replaces rev C. Rev C's files remain only in the git history.
 
 ## Known limits
 
-- **The ports' 12 V rail has no fuse, by design:** it's fed from a PDM or fuse upstream. The board is marked **5 A maximum** (2 mm of 2 oz copper, calculated for under 10 °C rise, not measured).
+- **The ports' 12 V rail has no fuse, by design:** it's fed from a PDM or fuse upstream. The board is marked **2.5 A maximum**, half of what its 12 V copper was calculated for (5 A in 2 mm of 2 oz copper, under 10 °C rise, not measured). Boards made before 2026-12-06 are marked 5 A: treat them as 2.5 A too.
 - **CAN surge clamps (PESD2CAN) stand off 24 V.** A CAN line held above that, such as shorted to a 24 V jump start, overloads them.
 - **Temperature:** the termination relays (CPC1017N) are rated to 85 °C, the lowest on the board found so far.
 - **The status LED** runs from 3.3 V. WS2812-type parts are often specified from about 3.5 V up, so check its color and brightness on the first board.
@@ -64,7 +64,7 @@ Every port has the same four contacts, marked on the top of the board with the D
 - This is **Haltech's** order. **Link and AEM swap 3 and 4. MoTeC differs between products** (the LTC has battery − on 1 and battery + on 4). Check each device's pinout before plugging it in: a wrong match can put 12 V on CAN.
 - The cavity numbers come from Link's and Haltech's connector drawings and the latch position in the housing. Confirm them with a plug and a meter on the first board.
 - The buses are separate networks, but all six ports **share 12 V and GND**. This is not galvanic isolation.
-- The ports' 12 V rail has no fuse on this board: F1 protects only the logic. Feed it from a PDM channel or fuse of **5 A or less**.
+- The ports' 12 V rail has no fuse on this board: F1 protects only the logic. Feed it from a PDM channel or fuse of **2.5 A or less**.
 - USB doesn't power the ports.
 
 ## Termination
@@ -104,6 +104,10 @@ The six sets of DTM contacts aren't in the parts list. You need 24 pins; the Ope
 Print in a heat-resistant material such as ASA. Print a trial of one port first if your printer's fit is unproven: a DTM06-4S plug must latch. The printed ports don't hold the DTM seal, so the housing **isn't waterproof**. Keep it inside the cabin.
 
 **Port marking.** Print the housing in black, with the top lip of Port 1 (the port farthest from USB) in white. Then laser-etch the labels on the front face of each port: **1A** on Port 1, then **1B, 2B, 3B, 4B, 5B** towards USB. The [laser jig](laser_jig/README.md) holds two housings with the port faces up for this. The STL files are one colour and don't include the labels.
+
+**Pinout on the bottom.** [`docs/images/engrave/gw7-pinout-engrave.svg`](../docs/images/engrave/gw7-pinout-engrave.svg) is the port pinout at real size (33.8 × 37.7 mm), seen looking into a port with the latch up. Etch it on the bottom of the tray, centred between the four M2 screw heads: there is 38 mm clear between them side to side. Don't scale it.
+
+<p align="center"><img src="../docs/images/engrave/gw7-pinout-preview.png" width="260" alt="Pinout artwork: looking into a port with the latch up, cavity 4 CAN-L and 1 +12V on the top row, 3 CAN-H and 2 GND below"></p>
 
 <p align="center"><img src="../docs/images/gateway7-exploded.png" width="640" alt="Exploded view: top with the labelled ports, board, tray"></p>
 
@@ -187,6 +191,7 @@ cd Gateway7/scripts
 | `finish_pcb7.py` | Imports the routing, adds ground pours, stitching and labels |
 | `make_fab7.sh`, `bom_cpl7.py`, `pin1_map.py` | Gerbers, drill files, parts list, placement and pin-1 map |
 | `housing_c1.py`, `housing_src/` | Makes the rev C1 housing from the rev C STL files (needs `trimesh` and `manifold3d`) |
+| `pinout_engrave7.py` | Draws the pinout engraving and its preview in `docs/images/engrave/` (needs `fonttools`, `shapely`, `pillow` and Michroma Regular) |
 | `render_housing7.py` | Draws the housing images in `docs/images/`: black housing, port lips and labels (needs `trimesh`, `pillow`, `networkx` and KiCad) |
 
 If you change a part's value in KiCad, change it in `gen_sch7.py` and `gen_parts7.json` too, or the next rebuild puts the old value back.

@@ -129,7 +129,7 @@ def txt(s, x, y, size=0.8, layer=pcbnew.B_SilkS):
     t = pcbnew.PCB_TEXT(b); t.SetText(s); t.SetPosition(V(x, y)); t.SetLayer(layer)
     t.SetTextSize(V(size, size)); t.SetTextThickness(mm(0.12)); t.SetMirrored(layer == pcbnew.B_SilkS); b.Add(t)
 txt('DTM4 CAN GATEWAY 7 rC1 - 2oz Cu', 40.0, 32.6, 0.8)
-txt('12V 5A MAX, FUSED UPSTREAM', 98.0, 32.6, 0.8)
+txt('12V 2.5A MAX, FUSED UPSTREAM', 98.0, 32.6, 0.8)
 fps['SW1'].Reference().SetVisible(False); fps['SW2'].Reference().SetVisible(False)
 txt('RESET', 110.0, 7.45, 0.7); txt('BOOT', 110.0, 14.9, 0.7)
 for k in range(6): txt('P%d' % (k + 1), 23.756 + 20.3 * k, 24.07, 1.0, pcbnew.F_SilkS)
