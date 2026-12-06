@@ -106,7 +106,7 @@ The isolator splits the network in two:
 **[Gateway7](Gateway7)** is the board this project runs on: six DTM 4-pin ports (1A on the first bus, 1B–5B on the second), an ESP32-C6, switchable termination, 12 V or USB power, and a printable housing. The folder has the KiCad project, manufacturing files, housing models, and the [build and first power-up guide](Gateway7/README.md).
 
 > [!NOTE]
-> Gateway7 rev C1 is the planned production design and **hasn't been tested yet**. Its termination control (firmware 2.9+) and Bluetooth monitoring (2.11) haven't been run on it either; 2.11 has been tested on the CANipulator board.
+> Gateway7 rev C1 is the production design. A first board passed bench tests on USB power (2026-12-06): both CAN channels, routing and filtering, the hardware filter and the switchable termination all work. **Not yet tested on it:** 12 V power through the ports, transforms and generated frames, Bluetooth monitoring (tested on the CANipulator board) and use in a car. See the [Gateway7 guide](Gateway7/README.md) for details.
 
 ## Using it: the essentials
 
