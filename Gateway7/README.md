@@ -3,9 +3,9 @@
 **DTM4 CAN Gateway 7, rev C1**: the CANisolator board, with six DTM 4-pin ports, an ESP32-C6, two CAN transceivers, switchable 120 Ω termination and a 3D-printed housing.
 
 > [!IMPORTANT]
-> Rev C1 is the build to order. A first batch of five has been built and flashed, and one board has passed bench tests (2026-12-06), running from USB with Port 1 cabled to Ports 2–6:
-> - **Verified:** both CAN channels at 500 kbit/s with no bus errors, routing and filtering (drop, pass, ranges, rate limit, heartbeat, 29-bit IDs, both directions), the Bus A hardware filter, and both termination relays.
-> - **Not yet tested:** running from 12 V through the ports, transforms and generated frames, other bit rates, Bluetooth (it needs an external antenna), and use in a car.
+> Rev C1 is the build to order. A first batch of five has been built and flashed. One board passed bench tests (2026-12-06), running from USB with Port 1 cabled to Ports 2–6, and a board is now installed in a car, powered from 12 V through the ports, and working:
+> - **Verified:** both CAN channels at 500 kbit/s with no bus errors, routing and filtering (drop, pass, ranges, rate limit, heartbeat, 29-bit IDs, both directions), the Bus A hardware filter, both termination relays, 12 V power through the ports, and use in a car with transforms and generated frames.
+> - **Not yet tested:** other bit rates, and Bluetooth (it needs an external antenna).
 >
 > Work through [First power-up](#first-power-up) on every new board before connecting it to a car. Rev C is deprecated.
 
