@@ -64,14 +64,28 @@ def main():
     if not ports:
         sys.exit("No board found: give the serial port, e.g. /dev/cu.usbmodem1101")
     step = float(sys.argv[2]) if len(sys.argv) > 2 else 1.5
-    fd = open_port(ports[0])
+    try:
+        fd = open_port(ports[0])
+    except OSError as e:
+        sys.exit(f"Can't open {ports[0]}: {e.strerror}. Is the board plugged in, "
+                 "and is the port free (config tool, serial monitor closed)?")
     time.sleep(0.3)
+    # A board that was just plugged in or reset needs a moment before it answers.
+    end = time.time() + 5
+    while '"t":"ok"' not in command(fd, "ping"):
+        if time.time() > end:
+            sys.exit("No reply from the board. Is it still starting, in download mode, "
+                     "or is another program (config tool, serial monitor) using the port?")
+        time.sleep(0.3)
     print(f"Port {ports[0]}, {step} s per colour. Watch the LED.\n")
     try:
         for name, rgb in COLOURS:
             reply = command(fd, f"led 0x{rgb:06X}")
             if '"t":"ok"' not in reply:
-                sys.exit(f"Board refused the command (needs firmware 2.11.5+): {reply}")
+                why = reply or "no reply"
+                if "unknown command" in reply:
+                    why = "this firmware has no LED test (needs 2.11.5+)"
+                sys.exit(f"Board refused the LED test: {why}")
             print(f"  {name:22s} 0x{rgb:06X}")
             time.sleep(step)
     finally:
