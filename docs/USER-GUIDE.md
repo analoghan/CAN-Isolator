@@ -483,6 +483,8 @@ With Bus A’s hardware filter on, only frames the isolator needs count as Bus A
 | Magenta | The CAN driver failed to start |
 | Flashing white | BOOT held 3 s: factory reset in progress |
 
+To check the LED itself (firmware 2.11.5+), close this page and run `python3 CanIsolatorC6/led_test.py`. It shows each color for 1.5 s, then the LED goes back to the status colors above.
+
 
 ## Safety notes
 

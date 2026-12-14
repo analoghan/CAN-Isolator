@@ -143,7 +143,7 @@
 #include "nvs_flash.h"
 #include "mbedtls/base64.h"
 
-#define FW_VERSION_STR "2.11.4"
+#define FW_VERSION_STR "2.11.5"
 static const char    *FW_NAME       = "CanIsolatorC6";
 static const char    *FW_VERSION    = FW_VERSION_STR;
 // Marker the config tool looks for in a .bin before updating, so it can show
@@ -1439,6 +1439,11 @@ static bool ledOverride = false;   // factory-reset flash owns the LED
 // the board.
 static volatile uint32_t ledWant = 0;
 static volatile uint32_t ledLost = 0;      // LED writes whose "done" signal never came
+// "led" command: a test colour that replaces the status colour until
+// ledTestUntil (each command lasts LED_TEST_MS, so a test can never stick).
+static const uint32_t    LED_TEST_MS = 10000;
+static volatile bool     ledTest = false;
+static volatile uint32_t ledTestUntil = 0;
 
 static void ledService() {                 // loop task only
   static uint32_t shown = 0xFFFFFFFF;
@@ -1459,6 +1464,11 @@ static void ledService() {                 // loop task only
 static void updateLed(uint32_t now) {
   static uint32_t last = 0, prevRx[2] = { 0, 0 };
   if (ledOverride) return;
+  if (ledTest) {
+    if ((int32_t)(now - ledTestUntil) < 0) return;
+    ledTest = false;
+    last = 0;                                     // show the status colour at once
+  }
   if (now - last < 500) return;
   last = now;
   bool trafficA = stats[BUS_A].rx != prevRx[BUS_A];
@@ -2097,7 +2107,7 @@ static void sendHello() {
       bleOn, bleWant, bleWant != bleRun, bleAdvName, bleAdvErr, hostIsBle, bleBonds);
   lbf(",\"name\":\"%s\",\"nameLen\":%u,\"mac\":\"%s\"", boardName, BOARD_NAME_LEN - 1, boardMac);
   canBreath();
-  lbf(",\"reset\":\"%s\",\"canOk\":[%u,%u],\"features\":[\"mon\",\"txp\",\"gen2\",\"ota\",\"xf\",\"rp\",\"ev\",\"load\",\"chg\",\"getsaved\",\"xf2\",\"ck\",\"name\",\"ble\",\"ble2\"],\"monFilters\":%u,\"txpSlots\":%u,\"rpRing\":%u}",
+  lbf(",\"reset\":\"%s\",\"canOk\":[%u,%u],\"features\":[\"mon\",\"txp\",\"gen2\",\"ota\",\"xf\",\"rp\",\"ev\",\"load\",\"chg\",\"getsaved\",\"xf2\",\"ck\",\"name\",\"ble\",\"ble2\",\"led\"],\"monFilters\":%u,\"txpSlots\":%u,\"rpRing\":%u}",
       resetReasonName(), canOk[0], canOk[1], MON_MAX_FILTERS, TXP_SLOTS, RP_RING);
   lbSend();
 }
@@ -2715,6 +2725,13 @@ static void handleCommand(char *line) {
   }
   else if (!strcmp(cmd, "stat"))  sendStats();
   else if (!strcmp(cmd, "ping"))  replyOk("ping");
+  else if (!strcmp(cmd, "led")) {                // led <0xRRGGBB> (shown for 10 s) | led auto
+    uint32_t rgb;
+    if (!strcmp(skipSpaces(p), "auto")) { ledTestUntil = millis(); replyOk("led"); }
+    else if (!nextNum(p, rgb) || rgb > 0xFFFFFF) replyErr("led", "use: led <0xRRGGBB> | led auto");
+    else if (ledOverride) replyErr("led", "factory reset in progress");
+    else { ledTestUntil = millis() + LED_TEST_MS; ledTest = true; ledWant = rgb; replyOk("led"); }
+  }
   else if (!strcmp(cmd, "name")) {               // name <text> | name (removes it). Saved at once.
     char nm[BOARD_NAME_LEN];
     if (!cleanBoardName(nm, p)) replyErr("name", "name: up to 20 plain letters, digits and symbols (no quotes or backslash)");

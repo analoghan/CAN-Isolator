@@ -4,7 +4,7 @@
 
 > [!IMPORTANT]
 > Rev C1 is the build to order. A first batch of five has been built and flashed. One board passed bench tests (2026-12-06), running from USB with Port 1 cabled to Ports 2–6, and a board is now installed in a car, powered from 12 V through the ports, and working:
-> - **Verified:** both CAN channels at 500 kbit/s with no bus errors, routing and filtering (drop, pass, ranges, rate limit, heartbeat, 29-bit IDs, both directions), the Bus A hardware filter, both termination relays, 12 V power through the ports, and use in a car with transforms and generated frames.
+> - **Verified:** both CAN channels at 500 kbit/s with no bus errors, routing and filtering (drop, pass, ranges, rate limit, heartbeat, 29-bit IDs, both directions), the Bus A hardware filter, both termination relays, 12 V power through the ports, use in a car with transforms and generated frames, and the status LED colors from 3.3 V.
 > - **Not yet tested:** other bit rates, and Bluetooth (it needs an external antenna).
 >
 > Work through [First power-up](#first-power-up) on every new board before connecting it to a car. Rev C is deprecated.
@@ -30,7 +30,7 @@ Rev C1 replaces rev C. Rev C's files remain only in the git history.
 - **The ports' 12 V rail has no fuse, by design:** it's fed from a PDM or fuse upstream. The board is marked **2.5 A maximum**, half of what its 12 V copper was calculated for (5 A in 2 mm of 2 oz copper, under 10 °C rise, not measured). Boards made before 2026-12-06 are marked 5 A: treat them as 2.5 A too.
 - **CAN surge clamps (PESD2CAN) stand off 24 V.** A CAN line held above that, such as shorted to a 24 V jump start, overloads them.
 - **Temperature:** the termination relays (CPC1017N) are rated to 85 °C, the lowest on the board found so far.
-- **The status LED** runs from 3.3 V. WS2812-type parts are often specified from about 3.5 V up, so check its color and brightness on the first board.
+- **The status LED** runs from 3.3 V, below the 3.5 V that WS2812-type parts are often specified from. On the first board checked (2026-12-14, SK6812MINI-E) every color was correct, from full brightness down to the dim status levels. To check another board, run `CanIsolatorC6/led_test.py` (firmware 2.11.5+).
 
 ## Overview
 
