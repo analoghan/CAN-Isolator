@@ -102,9 +102,9 @@
 //     green   = frames received on both buses
 //     blue    = frames received on one bus only
 //     red     = a bus went error-passive or bus-off in the last half second
-//     off     = no traffic on either bus
+//     white   = running, no traffic on either bus (off = no power or LED fault)
 //     magenta = CAN driver failed to start
-//     white   = BOOT held: factory reset in progress
+//     flashing white = BOOT held: factory reset in progress
 //
 // ============================================================
 // ARCHITECTURE
@@ -143,7 +143,7 @@
 #include "nvs_flash.h"
 #include "mbedtls/base64.h"
 
-#define FW_VERSION_STR "2.11.5"
+#define FW_VERSION_STR "2.11.6"
 static const char    *FW_NAME       = "CanIsolatorC6";
 static const char    *FW_VERSION    = FW_VERSION_STR;
 // Marker the config tool looks for in a .bin before updating, so it can show
@@ -1480,7 +1480,7 @@ static void updateLed(uint32_t now) {
   busTrouble[BUS_A] = false;
   busTrouble[BUS_B] = false;
   uint32_t rgb = (!canOk[0] || !canOk[1]) ? 0x400040
-               : trouble ? 0x200000 : (trafficA && trafficB) ? 0x002000 : (trafficA || trafficB) ? 0x000020 : 0;
+               : trouble ? 0x200000 : (trafficA && trafficB) ? 0x002000 : (trafficA || trafficB) ? 0x000020 : 0x020202;   // white: running, no traffic
   ledWant = rgb;
 }
 

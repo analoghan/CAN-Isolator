@@ -479,7 +479,8 @@ With Bus A’s hardware filter on, only frames the isolator needs count as Bus A
 | Green | Frames received on both buses |
 | Blue | Frames received on one bus only |
 | Red | A bus went error-passive or bus-off in the last half second |
-| Off | No traffic on either bus |
+| Solid white | Running, but no traffic on either bus (firmware 2.11.6+; older firmware leaves the LED off) |
+| Off | No power, or the LED is faulty |
 | Magenta | The CAN driver failed to start |
 | Flashing white | BOOT held 3 s: factory reset in progress |
 
