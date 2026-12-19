@@ -4,8 +4,8 @@
 
 > [!IMPORTANT]
 > Rev C1 is the build to order. A first batch of five has been built and flashed. One board passed bench tests (2026-12-06), running from USB with Port 1 cabled to Ports 2–6, and a board is now installed in a car, powered from 12 V through the ports, and working:
-> - **Verified:** both CAN channels at 500 kbit/s with no bus errors, routing and filtering (drop, pass, ranges, rate limit, heartbeat, 29-bit IDs, both directions), the Bus A hardware filter, both termination relays, 12 V power through the ports, use in a car with transforms and generated frames, and the status LED colors from 3.3 V.
-> - **Not yet tested:** other bit rates, and Bluetooth (it needs an external antenna).
+> - **Verified:** both CAN channels at 500 kbit/s with no bus errors, routing and filtering (drop, pass, ranges, rate limit, heartbeat, 29-bit IDs, both directions), the Bus A hardware filter, both termination relays, 12 V power through the ports, use in a car with transforms and generated frames, the status LED colors from 3.3 V, and Bluetooth monitoring with an external antenna (2026-12-19: paired and monitored from a laptop).
+> - **Not yet tested:** other bit rates.
 >
 > Work through [First power-up](#first-power-up) on every new board before connecting it to a car. Rev C is deprecated.
 
@@ -150,7 +150,7 @@ The LED (GPIO8) shows through the window in the top; its colors are in the [user
 | Shutdown (low = active) | GPIO3 | GPIO2 |
 | Termination (high = on) | GPIO20 | GPIO21 |
 
-LED GPIO8, BOOT GPIO9, USB GPIO12/13. Wi-Fi and Bluetooth aren't used. The module has an antenna connector, but no antenna.
+LED GPIO8, BOOT GPIO9, USB GPIO12/13. Bluetooth is used for monitoring (firmware 2.11+); Wi-Fi isn't used. The module has no antenna of its own, only an **MHF III / W.FL** socket (about 1.7 mm square): fit a 2.4 GHz, 50 Ω antenna with an MHF III / W.FL plug. U.FL and MHF4 plugs don't fit.
 
 ## Files
 

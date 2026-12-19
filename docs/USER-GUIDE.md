@@ -303,7 +303,7 @@ While USB is in use, Bluetooth stays connected but pauses: an amber bar says **P
 
 ### Range
 
-Gateway7 has no antenna of its own: connect a 2.4 GHz antenna, and mount it outside a metal enclosure. Without one the range is a few centimetres.
+Gateway7 has no antenna of its own: connect a 2.4 GHz antenna with an **MHF III / W.FL** plug (U.FL and MHF4 plugs don’t fit), and mount it outside a metal enclosure. Without one the range is a few centimetres.
 
 
 ## How-to recipes

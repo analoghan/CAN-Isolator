@@ -50,7 +50,7 @@ The isolator splits the network in two:
 | 📈 **Graph** | Plot DBC or hand-defined signals over time, live or from a recording, with a crosshair synced across charts. |
 | ⏺ **Record & replay** | Record a drive and save it as a candump log or CSV. Replay it (or a SavvyCAN / Vector log) *into* the isolator to test settings at your desk, or onto a bus. |
 | 🩺 **Health** | Per-bus load and peak, error counters, and an event history of bus trouble kept on the isolator, so you can read it after a drive. |
-| 📶 **Bluetooth monitoring** | Watch status, the sniffer, the monitor and graphs without a cable (firmware 2.11+). Off until you turn it on over USB; a computer can only pair while you allow it over USB, with a one-time code. It can only watch: every change still needs USB. Gateway7 needs an external 2.4 GHz antenna. |
+| 📶 **Bluetooth monitoring** | Watch status, the sniffer, the monitor and graphs without a cable (firmware 2.11+). Off until you turn it on over USB; a computer can only pair while you allow it over USB, with a one-time code. It can only watch: every change still needs USB. Gateway7 needs an external 2.4 GHz antenna with an MHF III / W.FL plug. |
 | ✅ **Safe changes** | Send runs edits in RAM only. Save shows exactly what changes before writing to flash. Firmware updates from the page roll back by themselves if the new version doesn't start properly. |
 
 ## Screenshots
@@ -106,7 +106,7 @@ The isolator splits the network in two:
 **[Gateway7](Gateway7)** is the board this project runs on: six DTM 4-pin ports (1A on the first bus, 1B–5B on the second), an ESP32-C6, switchable termination, 12 V or USB power, and a printable housing. The folder has the KiCad project, manufacturing files, housing models, and the [build and first power-up guide](Gateway7/README.md).
 
 > [!NOTE]
-> Gateway7 rev C1 is the production design. A first board passed bench tests on USB power (2026-12-06): both CAN channels, routing and filtering, the hardware filter and the switchable termination all work. A board is now installed in a car, powered from 12 V through the ports, and working, transforms and generated frames included. **Not yet tested on it:** Bluetooth monitoring (tested on the CANipulator board). See the [Gateway7 guide](Gateway7/README.md) for details.
+> Gateway7 rev C1 is the production design. A first board passed bench tests on USB power (2026-12-06): both CAN channels, routing and filtering, the hardware filter and the switchable termination all work. A board is now installed in a car, powered from 12 V through the ports, and working, transforms and generated frames included. Bluetooth monitoring works on it with an external antenna (2026-12-19). See the [Gateway7 guide](Gateway7/README.md) for details.
 
 ## Using it: the essentials
 
