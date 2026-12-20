@@ -10,7 +10,8 @@
 // ============================================================
 // WHAT IT DOES
 // ============================================================
-// Bus A and Bus B are electrically separate networks. Nothing
+// Bus A (port 1A: the standalone ECU) and Bus B (ports 1B-5B: the chassis
+// side) are electrically separate networks. Nothing
 // crosses between them unless the ROUTE TABLE says so. For each CAN ID you
 // can choose:
 //
@@ -83,11 +84,14 @@
 //   RS and shutdown are driven LOW at boot (transceiver active).
 //
 //   Which connector each bus uses is the "swap" setting:
-//     off (default) : Bus A (chassis) = CAN0,  Bus B (ECU) = CAN1
-//     on            : Bus A (chassis) = CAN1,  Bus B (ECU) = CAN0
+//     off (default) : Bus A (ECU) = CAN0,  Bus B (chassis) = CAN1
+//     on            : Bus A (ECU) = CAN1,  Bus B (chassis) = CAN0
 //   Only the physical connector changes. All routing, generated frames, and
-//   stats keep the same meaning: A is always the chassis side, B is the ECU.
-//   CAN0 = port 1, CAN1 = ports 2-6 (one bus, in parallel).
+//   stats keep the same meaning: A is always the ECU, B the chassis side.
+//   CAN0 = port 1A, CAN1 = ports 1B-5B (one bus, in parallel), matching the
+//   labels, so swap stays off on a Gateway7.
+//   Before 2.12.0 the tool called the chassis side Bus A; saved settings
+//   from older firmware are kept, with swap turned off (see upgradeBusNames).
 //
 //   120 ohm termination, per connector:
 //     Gateway7      : a photorelay per channel, switched by the term settings:
@@ -143,7 +147,7 @@
 #include "nvs_flash.h"
 #include "mbedtls/base64.h"
 
-#define FW_VERSION_STR "2.11.6"
+#define FW_VERSION_STR "2.12.0"
 static const char    *FW_NAME       = "CanIsolatorC6";
 static const char    *FW_VERSION    = FW_VERSION_STR;
 // Marker the config tool looks for in a .bin before updating, so it can show
@@ -193,8 +197,9 @@ static const uint8_t    PIN_LED    = 8;          // addressable RGB status LED
 static const uint8_t    PIN_BOOT   = 9;          // BOOT button, LOW = pressed
 static const uint32_t   FACTORY_RESET_HOLD_MS = 3000;
 
-static const uint8_t BUS_A = 0;   // chassis side
-static const uint8_t BUS_B = 1;   // standalone ECU
+static const uint8_t BUS_A = 0;   // standalone ECU (port 1A)
+static const uint8_t BUS_B = 1;   // chassis side (ports 1B-5B)
+static const uint8_t BUS_ECU = BUS_A, BUS_CHASSIS = BUS_B;
 
 // Bit rates the tool may choose.
 static const uint32_t VALID_BAUDS[] = { 125000, 250000, 500000, 1000000 };
@@ -207,6 +212,7 @@ enum Direction : uint8_t {
   B_TO_A = 0x02,
   BOTH   = 0x03,
 };
+static const uint8_t FROM_ECU = A_TO_B, FROM_CHASSIS = B_TO_A;
 
 enum Action : uint8_t {
   PASS,   // forward (optionally transformed / rate limited)
@@ -264,7 +270,8 @@ struct RouteCfg {
 struct ButtonMapCfg { uint8_t src; uint8_t dst; uint8_t mask; uint8_t catchTaps; };
 
 static const uint32_t CFG_MAGIC   = 0x4F534943;   // "CISO"
-static const uint16_t CFG_VERSION = 4;            // bump when Config's layout changes (2: generated frames, 3: hardware filter, 4: custom transforms)
+static const uint16_t CFG_VERSION = 5;            // bump when Config's layout or meaning changes (2: generated frames, 3: hardware filter,
+                                                   // 4: custom transforms, 5: Bus A = ECU, Bus B = chassis; same layout as 4)
 
 struct Config {
   uint32_t magic;
@@ -272,18 +279,19 @@ struct Config {
   uint16_t size;
   uint32_t baud[2];          // [BUS_A], [BUS_B]                    (restart)
   uint8_t  swapChannels;     // 0: A=CAN0 B=CAN1, 1: A=CAN1 B=CAN0  (restart)
-  uint8_t  defFwd[2];        // unrouted IDs: [BUS_A] = A->B, [BUS_B] = B->A
+  uint8_t  defFwd[2];        // unrouted IDs: [BUS_A] = A->B (ECU -> chassis), [BUS_B] = B->A (chassis -> ECU)
   uint8_t  numGen;           // generated frames in use
   uint16_t txMaxAgeMs;       // queued frame older than this is discarded
   uint16_t buttonStaleMs;    // wheel frame older than this = buttons released
-  uint32_t buttonsId;        // steering wheel frame (Bus A), source for mergeButtons
+  uint32_t buttonsId;        // steering wheel frame (chassis side), source for mergeButtons
   uint8_t  buttonsExt;
   uint8_t  numButtonMap;
   uint16_t numRoutes;
   ButtonMapCfg buttonMap[MAX_BTN];
   RouteCfg     routes[MAX_ROUTES];
   GenCfg       gens[MAX_GEN];
-  uint8_t  hwFilterA;        // 1 = hardware acceptance filter on Bus A (computed from the routes)
+  uint8_t  hwFilterA;        // 1 = hardware acceptance filter on the chassis side (computed from the routes;
+                             //     the name is from when that was Bus A)
   uint8_t  term[2];          // [CAN0], [CAN1] connector: 1 = 120 ohm on (boards with hasTerm). Always 0 before 2.9.
   uint8_t  reserved[29];     // room for future settings without a layout change (keep 0)
   uint8_t  numXf;            // custom transforms in use (routes use them as xf = XF_CUSTOM + index)
@@ -302,23 +310,23 @@ enum CfgSource : uint8_t { SRC_DEFAULTS, SRC_SAVED, SRC_SAVED_BAD, SRC_SAVED_BAC
 // ---------------------------------------------------------------------------
 // FACTORY DEFAULTS (edit these to change what a fresh / reset board runs)
 // ---------------------------------------------------------------------------
-// Bus A = chassis side (ABS, keypad / buttons, gauge board, ...)
-// Bus B = standalone ECU (the factory defaults below are for a MoTeC M1 install)
-static const uint32_t ID_ABS     = 0x2B2;   // 690: ABS frame on Bus A, forwarded to the M1 with buttons merged in
-static const uint32_t ID_BUTTONS = 0x178;   // 376: steering wheel on Bus A, forwarded AND extra bytes copied into ABS
+// Bus A = standalone ECU, port 1A (the factory defaults below are for a MoTeC M1 install)
+// Bus B = chassis side, ports 1B-5B (ABS, keypad / buttons, gauge board, ...)
+static const uint32_t ID_ABS     = 0x2B2;   // 690: ABS frame on the chassis side, forwarded to the M1 with buttons merged in
+static const uint32_t ID_BUTTONS = 0x178;   // 376: steering wheel on the chassis side, forwarded AND extra bytes copied into ABS
 
 static const uint32_t DEFAULT_BAUD_A = 500000;
 static const uint32_t DEFAULT_BAUD_B = 500000;
 static const bool     DEFAULT_SWAP_CAN_CHANNELS = false;
 
 // What to do with IDs that are NOT in the route table.
-// A->B (chassis -> ECU): whitelist. Only what the route table allows reaches
+// B->A (chassis -> ECU): whitelist. Only what the route table allows reaches
 //   the ECU, which protects it from chassis-bus overload.
-// B->A (ECU -> chassis): pass everything. Before the isolator, every ECU frame
+// A->B (ECU -> chassis): pass everything. Before the isolator, every ECU frame
 //   was already on the chassis bus, so this adds no load there, and every
 //   chassis-side device that listens to the ECU keeps working.
-static const bool DEFAULT_FORWARD_A_TO_B = false;
-static const bool DEFAULT_FORWARD_B_TO_A = true;
+static const bool DEFAULT_FORWARD_FROM_CHASSIS = false;
+static const bool DEFAULT_FORWARD_FROM_ECU     = true;
 
 // A queued frame that cannot be sent within this time is discarded instead of
 // being sent late (far bus unplugged, ECU off, bus too busy): when it comes
@@ -328,9 +336,9 @@ static const uint16_t DEFAULT_TX_MAX_AGE_MS = 50;
 // Steering wheel frame older than this = wheel offline: mapped bits read 0.
 static const uint16_t DEFAULT_BUTTON_STALE_MS = 250;
 
-// Hardware acceptance filter on Bus A (chassis side): frames the isolator has
+// Hardware acceptance filter on the chassis side (Bus B): frames the isolator has
 // no use for are rejected by the CAN controller itself, before they cost an
-// interrupt. See HARDWARE FILTER. Only active while unrouted A->B IDs are
+// interrupt. See HARDWARE FILTER. Only active while unrouted chassis IDs are
 // dropped (whitelist).
 static const bool DEFAULT_HW_FILTER_A = true;
 
@@ -341,32 +349,32 @@ static const bool DEFAULT_HW_FILTER_A = true;
 // keep minMs at 100 or below on those IDs.
 static const RouteCfg DEFAULT_ROUTES[] = {
   //  first       last ext dir     action xf                minMs onChg hbMs  note (max 23 chars)
-  // ===== Bus A (chassis) -> Bus B (ECU): whitelist =====
-  { ID_ABS,       0,   0,  A_TO_B, PASS,  XF_CUSTOM + 0,    0,    0,    0,    "ABS + wheel buttons"     },
-  { ID_BUTTONS,   0,   0,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Steering wheel buttons"  },
-  { 0x0CE,        0,   0,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "ABS wheel speeds"        },
-  // ===== Bus B (ECU) -> Bus A (chassis): ECU output used by the gauge board =====
-  { 0x640,        0,   0,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Gauge: MAP"              },
-  { 0x641,        0,   0,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Gauge: fuel press, inj"  },
-  { 0x644,        0,   0,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Gauge: oil pressure"     },
-  { 0x649,        0,   0,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Gauge: coolant, battery" },
-  { 0x64A,        0,   0,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Gauge: ambient press"    },
-  { 0x64C,        0,   0,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Gauge: warning flags"    },
-  { 0x64E,        0,   0,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Gauge: launch/TC icons"  },
-  { 0x650,        0,   0,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Gauge: two-step icon"    },
-  { 0x651,        0,   0,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Gauge: lambda 1/2"       },
-  { 0x659,        0,   0,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Gauge: vehicle speed"    },
-  { 0x661,        0,   0,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Gauge: cruise"           },
-  { 0x670,        0,   0,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Gauge: ethanol %"        },
-  { 0x6A8,        0,   0,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Gauge: exhaust bypass"   },
+  // ===== Bus B (chassis) -> Bus A (ECU): whitelist =====
+  { ID_ABS,       0,   0,  B_TO_A, PASS,  XF_CUSTOM + 0,    0,    0,    0,    "ABS + wheel buttons"     },
+  { ID_BUTTONS,   0,   0,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Steering wheel buttons"  },
+  { 0x0CE,        0,   0,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "ABS wheel speeds"        },
+  // ===== Bus A (ECU) -> Bus B (chassis): ECU output used by the gauge board =====
+  { 0x640,        0,   0,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Gauge: MAP"              },
+  { 0x641,        0,   0,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Gauge: fuel press, inj"  },
+  { 0x644,        0,   0,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Gauge: oil pressure"     },
+  { 0x649,        0,   0,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Gauge: coolant, battery" },
+  { 0x64A,        0,   0,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Gauge: ambient press"    },
+  { 0x64C,        0,   0,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Gauge: warning flags"    },
+  { 0x64E,        0,   0,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Gauge: launch/TC icons"  },
+  { 0x650,        0,   0,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Gauge: two-step icon"    },
+  { 0x651,        0,   0,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Gauge: lambda 1/2"       },
+  { 0x659,        0,   0,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Gauge: vehicle speed"    },
+  { 0x661,        0,   0,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Gauge: cruise"           },
+  { 0x670,        0,   0,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Gauge: ethanol %"        },
+  { 0x6A8,        0,   0,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Gauge: exhaust bypass"   },
   // ===== Aston Martin cluster =====
   // While the isolator generates one of these frames (GENERATED), the M1's own
   // copy is dropped automatically, whatever its row says. With generation
   // off, these rows pass the M1's copy through.
-  { 0x15B00260,   0,   1,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Aston Dash 1/3 (M1)"     },
-  { 0x00040360,   0,   1,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Aston Dash 2/3 (M1)"     },
-  { 0x091C0170,   0,   1,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Aston Dash 3/3 (M1)"     },
-  { 0x168,        0,   0,  B_TO_A, PASS,  XF_NONE,          0,    0,    0,    "Legacy Zestek?"          },
+  { 0x15B00260,   0,   1,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Aston Dash 1/3 (M1)"     },
+  { 0x00040360,   0,   1,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Aston Dash 2/3 (M1)"     },
+  { 0x091C0170,   0,   1,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Aston Dash 3/3 (M1)"     },
+  { 0x168,        0,   0,  A_TO_B, PASS,  XF_NONE,          0,    0,    0,    "Legacy Zestek?"          },
 };
 
 // ---------------------------------------------------------------------------
@@ -408,7 +416,7 @@ static inline void     setU16LE(uint8_t *b, uint8_t i, uint16_t v) { b[i] = v & 
 struct CacheDef { uint8_t bus; uint32_t id; bool extended; };
 static const uint8_t CACHE_BUTTONS = 0;
 static const uint8_t MAX_CACHED = 1 + MAX_GEN * MAX_GEN_SIG + MAX_XF * MAX_XF_OPS;
-static CacheDef cacheIds[MAX_CACHED] = { { BUS_A, ID_BUTTONS, false } };
+static CacheDef cacheIds[MAX_CACHED] = { { BUS_CHASSIS, ID_BUTTONS, false } };
 static uint8_t  numCached = 1;
 
 struct CachedFrame {
@@ -474,9 +482,9 @@ bool xfMergeButtons(CAN_message_t &msg) {
   CAN_message_t latest, taps;
   const uint32_t id  = cfg.buttonsId;
   const bool     ext = cfg.buttonsExt;
-  if (!getCached(BUS_A, id, latest, 0, ext)) return true;              // wheel never seen: as-is
-  bool fresh = getCached(BUS_A, id, latest, cfg.buttonStaleMs, ext);
-  getCachedLatched(BUS_A, id, taps, 0, ext);                           // OR since last frame; resets it
+  if (!getCached(BUS_CHASSIS, id, latest, 0, ext)) return true;              // wheel never seen: as-is
+  bool fresh = getCached(BUS_CHASSIS, id, latest, cfg.buttonStaleMs, ext);
+  getCachedLatched(BUS_CHASSIS, id, taps, 0, ext);                           // OR since last frame; resets it
 
   msg.len = 8;
   for (uint8_t i = 0; i < cfg.numButtonMap; i++) {
@@ -496,7 +504,7 @@ static const TransformFn XF_FNS[NUM_XF] = { nullptr, xfMergeButtons };
 // The Aston Martin cluster frames used to be M1 "CAN Transmit Custom"
 // messages 1-3. Each one is a fixed 8-byte pattern plus a single live value
 // that is already in the M1's General Ver5 broadcast, so the isolator builds
-// them itself on Bus A, byte-for-byte the same as the M1's.
+// them itself on the chassis side, byte-for-byte the same as the M1's.
 //
 // Each generated frame is DATA (see GenEngine.h): ID, bus, period, constant
 // bytes, and up to 4 fields that are either copied from a cached source
@@ -546,7 +554,7 @@ static void loadDefaultXforms(Config &c) {
   XfCfg &x = c.xforms[0];
   strncpy(x.name, "ABS + wheel buttons", GEN_NAME_LEN - 1);
   auto copyByte = [](XfOpCfg &o, uint8_t srcByte, uint8_t dstByte) {
-    o.kind = XO_COPY; o.srcBus = BUS_A; o.srcId = ID_BUTTONS; o.srcExt = 0;
+    o.kind = XO_COPY; o.srcBus = BUS_CHASSIS; o.srcId = ID_BUTTONS; o.srcExt = 0;
     o.srcStart = srcByte * 8; o.srcLen = 8; o.srcOrder = BO_INTEL;
     o.dstStart = dstByte * 8; o.dstLen = 8; o.dstOrder = BO_INTEL;
     o.factor = 1.0f; o.offset = 0.0f; o.staleMs = DEFAULT_BUTTON_STALE_MS; o.flags = XF_ZERO_IF_MISSING;
@@ -563,20 +571,20 @@ static void loadDefaultGens(Config &c) {
   //   bytes 0-6 : 00 00 B5 7F 5F 00 C0  constant
   //   byte  7   : Coolant degC + 65  <-  M1 0x649 byte 0 (degC + 40) + 25
   static const uint8_t B1[8] = { 0x00, 0x00, 0xB5, 0x7F, 0x5F, 0x00, 0xC0, 0x00 };
-  defaultSourceField(defaultGen(c, "Aston Dash 1/3", 0x15B00260, 1, BUS_A, 100, B1),
-                     BUS_B, 0x649, 0, 8, BO_INTEL,      56, 8, BO_INTEL,     1.0f, 25.0f);
+  defaultSourceField(defaultGen(c, "Aston Dash 1/3", 0x15B00260, 1, BUS_CHASSIS, 100, B1),
+                     BUS_ECU, 0x649, 0, 8, BO_INTEL,      56, 8, BO_INTEL,     1.0f, 25.0f);
   // Aston Dash 2/3 - 0x00040360 (29-bit), 100 Hz
   //   bytes 0-4 : 00 00 63 04 AC, bits 40-50 all ones   constant
   //   bits 51-63: Engine Speed rpm, 13 bits big-endian  <-  M1 0x640 bytes 0-1 (rpm, big-endian)
   static const uint8_t B2[8] = { 0x00, 0x00, 0x63, 0x04, 0xAC, 0xFF, 0xE0, 0x00 };
-  defaultSourceField(defaultGen(c, "Aston Dash 2/3", 0x00040360, 1, BUS_A, 10, B2),
-                     BUS_B, 0x640, 7, 16, BO_MOTOROLA,  52, 13, BO_MOTOROLA, 1.0f, 0.0f);
+  defaultSourceField(defaultGen(c, "Aston Dash 2/3", 0x00040360, 1, BUS_CHASSIS, 10, B2),
+                     BUS_ECU, 0x640, 7, 16, BO_MOTOROLA,  52, 13, BO_MOTOROLA, 1.0f, 0.0f);
   // Aston Dash 3/3 - 0x091C0170 (29-bit), 10 Hz
   //   bytes 0-5 : 00 08 DF 7E C0 00, byte 7: 00          constant
   //   byte  6   : Vehicle Speed m/s x 1.42  <-  M1 0x659 bytes 4-5 (0.1 km/h, big-endian) x 1.42 / 36
   static const uint8_t B3[8] = { 0x00, 0x08, 0xDF, 0x7E, 0xC0, 0x00, 0x00, 0x00 };
-  defaultSourceField(defaultGen(c, "Aston Dash 3/3", 0x091C0170, 1, BUS_A, 100, B3),
-                     BUS_B, 0x659, 39, 16, BO_MOTOROLA, 48, 8, BO_INTEL,     1.42f / 36.0f, 0.0f);
+  defaultSourceField(defaultGen(c, "Aston Dash 3/3", 0x091C0170, 1, BUS_CHASSIS, 100, B3),
+                     BUS_ECU, 0x659, 39, 16, BO_MOTOROLA, 48, 8, BO_INTEL,     1.42f / 36.0f, 0.0f);
 }
 
 static inline bool genEnabled(uint8_t i) { return i < cfg.numGen && cfg.gens[i].enabled; }
@@ -776,9 +784,10 @@ static uint16_t hwfPassKeys = 2048;                   // 11-bit keys the wanted 
 static uint16_t hwfNeedKeys = 0;
 static uint32_t hwfChanges = 0, hwfPauseUs = 0, hwfErrors = 0;
 static bool     hwfFailed = false;   // a change failed: no filter until the settings change
-// Why the filter is not active: 0 active, 1 setting off, 2 unrouted A->B IDs
+// Why the filter is not active: 0 active, 1 setting off, 2 unrouted chassis IDs
 // are forwarded, 3 a needed ID is 29-bit, 4 open for the sniffer / monitor,
-// 5 internal check or a change failed, 6 controller not running
+// 5 internal check or a change failed, 6 controller not running,
+// 7 open for a configuration session over CAN (see CanConf.h: the wake-up frame)
 static uint8_t  hwfWhy = 1;
 
 // ---------------------------------------------------------------------------
@@ -1036,6 +1045,7 @@ static const uint32_t TXP_AUTO_OFF_MS = 5000;
 struct TxPeriodic { bool on; uint8_t bus; uint16_t periodMs; uint32_t dueMs; CAN_message_t m; uint32_t sent; };
 static TxPeriodic txp[TXP_SLOTS];
 static uint32_t   lastHostMs = 0;      // last command line received from the tool
+static uint32_t   lastUsbMs = 0;       // last command line received over USB
 static uint32_t   testSent[2];         // test frames queued per bus (once + periodic)
 
 static void runTestFrames(uint32_t now) {
@@ -1171,6 +1181,12 @@ static bool runCustomXf(uint8_t xi, CAN_message_t &out, const CAN_message_t &rx)
 // ---------------------------------------------------------------------------
 // Frame handling
 // ---------------------------------------------------------------------------
+static bool ccMatch(const CAN_message_t &m, uint32_t now);                 // configuration over CAN (CanConf.h)
+static void ccOnFrame(const CAN_message_t &m, uint32_t now);
+static bool ccFilterKeyWanted();
+static uint16_t ccWakeId();
+static bool ccSessionOpen(uint32_t now);
+
 static HOT void handleFrame(uint8_t src, const CAN_message_t &rxRaw, uint32_t now) {
   // The ISR copies all 8 data bytes whatever the frame's length (DLC). Bytes
   // past the DLC can be leftovers from an earlier frame: zero them, so a
@@ -1186,6 +1202,9 @@ static HOT void handleFrame(uint8_t src, const CAN_message_t &rxRaw, uint32_t no
     uint32_t waitUs = ((uint32_t)(esp_timer_get_time() / 100) - rx.t100us) * 100;
     if (waitUs > diagRxWaitUs) diagRxWaitUs = waitUs;
   }
+  // Configuration over CAN: the app's frames are for the isolator itself,
+  // never routed, cached or monitored (counted above for the bus load).
+  if (src == BUS_CHASSIS && !rpInjecting && ccMatch(rx, now)) { ccOnFrame(rx, now); return; }
   if (!rx.flags.remote) cacheUpdate(src, rx, now);   // a remote frame carries no data: keep the last real one
   if (sniffOn) sniffRecord(src, rx);
   if (monOn) monRecord(1 << src, rx, rx.t100us);
@@ -1276,7 +1295,7 @@ static bool reinitBus(uint8_t b, uint8_t why, uint32_t now) {
   txBusy[b] = false;
   busState[b] = TWAI_ERROR_ACTIVE;
   canOk[b] = initBus(b, hwBaud[b]);
-  if (b == BUS_A) hwfControllerReset();
+  if (b == BUS_CHASSIS) hwfControllerReset();
   busRestarts[b]++;
   evAdd(b, EV_RESTART, canOk[b] ? why : RST_FAILED, 1, now);
   if (canOk[b]) downWaitMs[b] = 2000;
@@ -1589,8 +1608,8 @@ static void loadDefaults(Config &c) {
   c.baud[BUS_A]     = DEFAULT_BAUD_A;
   c.baud[BUS_B]     = DEFAULT_BAUD_B;
   c.swapChannels    = DEFAULT_SWAP_CAN_CHANNELS;
-  c.defFwd[BUS_A]   = DEFAULT_FORWARD_A_TO_B;
-  c.defFwd[BUS_B]   = DEFAULT_FORWARD_B_TO_A;
+  c.defFwd[BUS_ECU]     = DEFAULT_FORWARD_FROM_ECU;
+  c.defFwd[BUS_CHASSIS] = DEFAULT_FORWARD_FROM_CHASSIS;
   c.txMaxAgeMs      = DEFAULT_TX_MAX_AGE_MS;
   c.buttonStaleMs   = DEFAULT_BUTTON_STALE_MS;
   c.buttonsId       = ID_BUTTONS;
@@ -1711,7 +1730,7 @@ static void applyConfig() {
   // settings change doesn't pause the merged buttons or generated frames.
   CacheDef newIds[MAX_CACHED];
   uint8_t  n = 0;
-  cacheSlot(newIds, n, BUS_A, cfg.buttonsId, cfg.buttonsExt);
+  cacheSlot(newIds, n, BUS_CHASSIS, cfg.buttonsId, cfg.buttonsExt);
   for (uint8_t i = 0; i < cfg.numGen; i++) {
     const GenCfg &g = cfg.gens[i];
     memset(genFixedMask[i], 0, 8);
@@ -1822,6 +1841,25 @@ static void cfgPartInit() {
 static const size_t CFG_V2_SIZE = offsetof(Config, hwFilterA) + 4;   // layout 2 ended with the CRC here
 static const size_t CFG_V3_SIZE = offsetof(Config, numXf) + 4;       // layout 3 likewise
 
+// Settings saved before 2.12.0 (layouts 2-4). The bus names changed (Bus A is
+// now the ECU, port 1A; Bus B the chassis side, ports 1B-5B), but a bus index
+// still means the same connector, so routes, generated frames and transforms
+// are kept exactly as they are: the board forwards the same frames between
+// the same ports. Cars are wired with the ECU alone on 1A, so swap is turned
+// off. Applied to the RAM copy each boot until the settings are saved again
+// (then stored as layout 5), so older firmware still finds its own settings
+// after a rollback.
+static void upgradeBusNames(Config &c) {
+  c.swapChannels = 0;
+  normalizeConfig(c);
+  c.crc = cfgCrc(c);
+}
+
+// Layout 4, saved by 2.5-2.11: same struct as now, old bus names.
+static bool v4Ok(const Config &c) {
+  return c.magic == CFG_MAGIC && c.version == 4 && c.size == sizeof(Config) && c.crc == cfgCrc(c);
+}
+
 static bool currentOk(const Config &c) {
   char err[64];
   return c.magic == CFG_MAGIC && c.version == CFG_VERSION && c.size == sizeof(Config) &&
@@ -1843,6 +1881,7 @@ static bool loadSaved(Config &out, bool &existed, bool legacy = false, bool *fro
   bool ok = false;
   char err[64];
   if (n == sizeof(Config) && p.getBytes(PREFS_KEY, &out, sizeof(Config)) == sizeof(Config)) {
+    if (v4Ok(out)) upgradeBusNames(out);
     ok = currentOk(out);
   } else if ((n == CFG_V2_SIZE || n == CFG_V3_SIZE) && p.getBytes(PREFS_KEY, &out, n) == n) {
     // Saved by firmware 2.2 (layout 2) or 2.3-2.4 (layout 3): the same fields
@@ -1855,13 +1894,15 @@ static bool loadSaved(Config &out, bool &existed, bool legacy = false, bool *fro
         crcOld == esp_rom_crc32_le(0, (const uint8_t *)&out, n - 4)) {
       if (ver == 2) { out.hwFilterA = DEFAULT_HW_FILTER_A; memset(out.term, 0, sizeof(out.term)); memset(out.reserved, 0, sizeof(out.reserved)); }
       out.numXf = 0;
-      normalizeConfig(out);
+      upgradeBusNames(out);
       ok = validateConfig(out, err, sizeof(err));
     }
   }
   if (!legacy && n2 == sizeof(Config)) {
     static Config b;                              // 8.7 KB: not on the stack
-    const bool bOk = p.getBytes(PREFS_KEY2, &b, sizeof(Config)) == sizeof(Config) && currentOk(b);
+    bool bOk = p.getBytes(PREFS_KEY2, &b, sizeof(Config)) == sizeof(Config);
+    if (bOk && v4Ok(b)) upgradeBusNames(b);
+    bOk = bOk && currentOk(b);
     if (!ok && bOk) { out = b; ok = true; if (fromBackup) *fromBackup = true; }
     else if (ok && backupMissing && (!bOk || memcmp(&b, &out, sizeof(Config)))) *backupMissing = true;
   } else if (ok && !legacy && backupMissing) *backupMissing = true;
@@ -2003,6 +2044,11 @@ static void outPump() {
   outTail += w;
 }
 
+// Replies to a command from CAN are collected here instead of queued (CanConf.h).
+static char   ccCap[24576];
+static size_t ccCapLen = 0;
+static bool   ccCapturing = false, ccCapOver = false;
+
 // One reply line is built here, then queued.
 static char   lb[20480];                  // the largest settings reply is about 17.2 KB (60 routes, every transform and generated frame full)
 static size_t lbLen;
@@ -2021,6 +2067,12 @@ static size_t lbRoom() { return sizeof(lb) - lbLen; }
 static void lbSend() {
   if (lbFull) { lbStart(); lbf("{\"t\":\"err\",\"msg\":\"reply too long\"}"); }
   lb[lbLen++] = '\n';
+  if (ccCapturing) {
+    if (ccCapLen + lbLen > sizeof(ccCap)) { ccCapOver = true; return; }
+    memcpy(ccCap + ccCapLen, lb, lbLen);
+    ccCapLen += lbLen;
+    return;
+  }
   outEnqueue(lb, lbLen);
 }
 // Fast appenders for the replies the tool polls often (monitor, sniffer):
@@ -2107,7 +2159,7 @@ static void sendHello() {
       bleOn, bleWant, bleWant != bleRun, bleAdvName, bleAdvErr, hostIsBle, bleBonds);
   lbf(",\"name\":\"%s\",\"nameLen\":%u,\"mac\":\"%s\"", boardName, BOARD_NAME_LEN - 1, boardMac);
   canBreath();
-  lbf(",\"reset\":\"%s\",\"canOk\":[%u,%u],\"features\":[\"mon\",\"txp\",\"gen2\",\"ota\",\"xf\",\"rp\",\"ev\",\"load\",\"chg\",\"getsaved\",\"xf2\",\"ck\",\"name\",\"ble\",\"ble2\",\"led\"],\"monFilters\":%u,\"txpSlots\":%u,\"rpRing\":%u}",
+  lbf(",\"reset\":\"%s\",\"canOk\":[%u,%u],\"features\":[\"mon\",\"txp\",\"gen2\",\"ota\",\"xf\",\"rp\",\"ev\",\"load\",\"chg\",\"getsaved\",\"xf2\",\"ck\",\"name\",\"ble\",\"ble2\",\"led\",\"cancfg\",\"ecuA\"],\"monFilters\":%u,\"txpSlots\":%u,\"rpRing\":%u}",
       resetReasonName(), canOk[0], canOk[1], MON_MAX_FILTERS, TXP_SLOTS, RP_RING);
   lbSend();
 }
@@ -2247,7 +2299,7 @@ static void sendStats() {
   canBreath();
   lbf("],\"mon\":%u,\"hwf\":{\"why\":%u,\"set\":%u,\"active\":%u,\"pass\":%u,\"need\":%u,\"changes\":%lu,\"pauseUs\":%lu,\"errors\":%lu,"
       "\"f\":[%u,%u,%u,%u]},\"gen\":[",
-      monOn, canOk[BUS_A] ? hwfWhy : 6, cfg.hwFilterA, !hwfApplied.acceptAll, hwfWanted.acceptAll ? 2048 : hwfPassKeys, hwfNeedKeys,
+      monOn, canOk[BUS_CHASSIS] ? hwfWhy : 6, cfg.hwFilterA, !hwfApplied.acceptAll, hwfWanted.acceptAll ? 2048 : hwfPassKeys, hwfNeedKeys,
       (unsigned long)hwfChanges, (unsigned long)hwfPauseUs, (unsigned long)hwfErrors,
       hwfApplied.code1, hwfApplied.mask1, hwfApplied.code2, hwfApplied.mask2);
   for (uint8_t i = 0; i < cfg.numGen; i++) {
@@ -2689,6 +2741,8 @@ static void cmdRpa(char *p) {
   sendRp("rpa", added);
 }
 
+static void cmdCanConf(char *p);   // CanConf.h
+
 static void handleCommand(char *line) {
   char *p = skipSpaces(line);
   if (!*p) return;
@@ -2725,6 +2779,7 @@ static void handleCommand(char *line) {
   }
   else if (!strcmp(cmd, "stat"))  sendStats();
   else if (!strcmp(cmd, "ping"))  replyOk("ping");
+  else if (!strcmp(cmd, "canconf")) cmdCanConf(p);
   else if (!strcmp(cmd, "led")) {                // led <0xRRGGBB> (shown for 10 s) | led auto
     uint32_t rgb;
     if (!strcmp(skipSpaces(p), "auto")) { ledTestUntil = millis(); replyOk("led"); }
@@ -2908,7 +2963,7 @@ static void pollHost() {
       if (inTooLong) { if (stagingOpen) stageError("line too long"); else replyErr("?", "line too long"); }
       else {
         if (inLen) hostSwitch(false);              // a USB line takes the board over
-        inLine[inLen] = 0; lastHostMs = millis();
+        inLine[inLen] = 0; lastHostMs = lastUsbMs = millis();
         char name[12]; uint8_t k = 0;
         while (k < sizeof(name) - 1 && inLine[k] && inLine[k] != ' ') { name[k] = inLine[k]; k++; }
         name[k] = 0;
@@ -2932,22 +2987,23 @@ static void pollHost() {
 }
 
 // ---------------------------------------------------------------------------
-// HARDWARE FILTER (Bus A)
+// HARDWARE FILTER (chassis side, Bus B)
 // ---------------------------------------------------------------------------
 // The C6 TWAI controller has one acceptance filter, used here in dual mode:
 // two (code, mask) pairs over the 11 ID bits of standard frames. Measured on
 // the bench: in this mode ALL 29-bit frames are rejected (even when their top
-// bits match). So the filter is only used when nothing needed from Bus A is
+// bits match); the 29-bit layout likewise rejects every 11-bit frame (measured
+// 2026-12-19). So the filter is only used when nothing needed from the chassis side is
 // 29-bit; then unneeded 29-bit traffic is rejected too. The needed 11-bit IDs
 // are split into the two groups that let the fewest other IDs through. Software still
 // routes every accepted frame, so a filter that passes a few extra IDs is
 // harmless; it never rejects an ID that a route, the button merge or a
 // generated frame needs (checked after computing).
 //
-// Needed from Bus A: IDs of A->B PASS routes, the steering wheel frame, and
-// generated-frame sources on Bus A. No filter (accept all) when the setting
-// is off, when unrouted A->B IDs are forwarded, when a needed ID is 29-bit,
-// or while the tool's sniffer or monitor captures Bus A RX. Changing the filter stops the controller for
+// Needed from the chassis side: IDs of B->A PASS routes, the steering wheel
+// frame, and generated-frame sources there. No filter (accept all) when the
+// setting is off, when unrouted chassis IDs are forwarded, when a needed ID
+// is 29-bit, or while the tool's sniffer or monitor captures chassis RX. Changing the filter stops the controller for
 // a moment (measured: hwf.pauseUs), so it only changes on those events.
 // (state: see "Hardware filter state" near the frame monitor)
 
@@ -2971,25 +3027,26 @@ static void computeHwFilter() {
   hwfPassKeys = 2048;
   hwfNeedKeys = 0;
   if (!cfg.hwFilterA) { hwfWhy = 1; return; }
-  if (cfg.defFwd[BUS_A]) { hwfWhy = 2; return; }
+  if (cfg.defFwd[BUS_CHASSIS]) { hwfWhy = 2; return; }
   for (uint16_t i = 0; i < cfg.numRoutes; i++) {
     const RouteCfg &r = cfg.routes[i];
-    if ((r.dir & A_TO_B) && r.action == PASS && r.ext) { hwfWhy = 3; return; }
+    if ((r.dir & FROM_CHASSIS) && r.action == PASS && r.ext) { hwfWhy = 3; return; }
   }
   for (uint8_t i = 0; i < numCached; i++)
-    if (cacheIds[i].bus == BUS_A && cacheIds[i].extended) { hwfWhy = 3; return; }
+    if (cacheIds[i].bus == BUS_CHASSIS && cacheIds[i].extended) { hwfWhy = 3; return; }
 
   static uint8_t need[256];
   memset(need, 0, sizeof(need));
   auto mark = [](uint32_t key) { need[key >> 3] |= 1u << (key & 7); };
   for (uint16_t i = 0; i < cfg.numRoutes; i++) {
     const RouteCfg &r = cfg.routes[i];
-    if (!(r.dir & A_TO_B) || r.action != PASS) continue;
+    if (!(r.dir & FROM_CHASSIS) || r.action != PASS) continue;
     uint32_t last = r.idLast ? r.idLast : r.idFirst;
     for (uint32_t id = r.idFirst; id <= last; id++) mark(id);
   }
   for (uint8_t i = 0; i < numCached; i++)
-    if (cacheIds[i].bus == BUS_A) mark(cacheIds[i].id);
+    if (cacheIds[i].bus == BUS_CHASSIS) mark(cacheIds[i].id);
+  if (ccFilterKeyWanted()) mark(ccWakeId());             // the CAN configuration wake-up frame
 
   static uint16_t keys[2048];
   uint16_t n = 0;
@@ -3042,14 +3099,14 @@ static inline bool sameFilter(const HwFilter &a, const HwFilter &b) {
   return a.code1 == b.code1 && a.mask1 == b.mask1 && a.code2 == b.code2 && a.mask2 == b.mask2;
 }
 
-static bool monCapturesARx() {
+static bool monCapturesChassisRx() {
   if (!monOn) return false;
-  for (uint8_t i = 0; i < monN; i++) if (monF[i].where & 1) return true;
+  for (uint8_t i = 0; i < monN; i++) if (monF[i].where & (1u << BUS_CHASSIS)) return true;
   return false;
 }
 
-// Changing the filter stops and restarts Bus A's controller, which can drop
-// a frame, so after the sniffer or a Bus A RX monitor stops the filter stays
+// Changing the filter stops and restarts the chassis controller, which can drop
+// a frame, so after the sniffer or a chassis RX monitor stops the filter stays
 // open for HWF_HOLD_MS: switching them on and off (from USB or Bluetooth)
 // restarts the controller at most twice in that time.
 static const uint32_t HWF_HOLD_MS = 30000;
@@ -3062,11 +3119,13 @@ static void hwfControllerReset() { hwfApplied = HWF_OPEN; }
 
 // Called every loop pass; touches the controller only when the wanted state changes.
 static void updateHwFilter() {
-  if (!canOk[BUS_A] || busState[BUS_A] == TWAI_ERROR_BUS_OFF) return;
+  if (!canOk[BUS_CHASSIS] || busState[BUS_CHASSIS] == TWAI_ERROR_BUS_OFF) return;
   const uint32_t now = millis();
-  if (sniffOn || monCapturesARx()) { hwfOpenNeedMs = now; hwfHolding = true; }
+  static bool forCc = false;   // what opened it last: a CAN configuration session (7) or the sniffer / monitor (4)
+  const bool cc = ccSessionOpen(now);
+  if (sniffOn || monCapturesChassisRx() || cc) { hwfOpenNeedMs = now; hwfHolding = true; forCc = cc && !sniffOn && !monCapturesChassisRx(); }
   else if (hwfHolding && now - hwfOpenNeedMs >= HWF_HOLD_MS) hwfHolding = false;
-  if (!hwfWanted.acceptAll) hwfWhy = hwfFailed ? 5 : hwfHolding ? 4 : 0;
+  if (!hwfWanted.acceptAll) hwfWhy = hwfFailed ? 5 : hwfHolding ? (forCc ? 7 : 4) : 0;
   const HwFilter &want = (hwfHolding || hwfFailed) ? HWF_OPEN : hwfWanted;
   if (sameFilter(want, hwfApplied)) return;
 
@@ -3074,20 +3133,20 @@ static void updateHwFilter() {
   if (want.acceptAll) { mf.id = 0; mf.mask = 0; mf.is_ext = false; }     // mask 0 = every bit "any"
   else mf = twai_make_dual_filter(want.code1, want.mask1, want.code2, want.mask2, false);
   const uint32_t t0 = micros();
-  if (twai_node_disable(canNode[BUS_A]) != ESP_OK) {   // it wasn't running: start it afresh
+  if (twai_node_disable(canNode[BUS_CHASSIS]) != ESP_OK) {   // it wasn't running: start it afresh
     hwfErrors++; hwfFailed = true;
-    reinitBus(BUS_A, RST_FILTER, now);
+    reinitBus(BUS_CHASSIS, RST_FILTER, now);
     return;
   }
-  const bool ok = twai_node_config_mask_filter(canNode[BUS_A], 0, &mf) == ESP_OK;
-  const bool en = twai_node_enable(canNode[BUS_A]) == ESP_OK;
+  const bool ok = twai_node_config_mask_filter(canNode[BUS_CHASSIS], 0, &mf) == ESP_OK;
+  const bool en = twai_node_enable(canNode[BUS_CHASSIS]) == ESP_OK;
   hwfPauseUs = micros() - t0;
-  txBusy[BUS_A] = false;                     // a frame in flight was abandoned by the stop
+  txBusy[BUS_CHASSIS] = false;                     // a frame in flight was abandoned by the stop
   if (ok && en) { hwfApplied = want; hwfChanges++; return; }
   // What the controller filters now isn't known: start it afresh (accepts
   // everything) and stop filtering until the settings change.
   hwfErrors++; hwfFailed = true;
-  reinitBus(BUS_A, RST_FILTER, now);
+  reinitBus(BUS_CHASSIS, RST_FILTER, now);
 }
 
 // ---------------------------------------------------------------------------
@@ -3120,6 +3179,8 @@ extern "C" bool verifyRollbackLater() { return true; }
 // ---------------------------------------------------------------------------
 // setup()
 // ---------------------------------------------------------------------------
+#include "CanConf.h"
+
 void setup() {
   // CAN pins first, for BOTH channels, before any transceiver or controller
   // is enabled. GPIO16/17 (CAN0) are UART0's default pins and stay attached
@@ -3153,6 +3214,7 @@ void setup() {
   defaultsCrc = cfgCrc(staging);
   cfgPartInit();
   boardNameInit();
+  ccLoad();
   bool existed;
   bool fromLegacy = false;
   if (cfgPartOk && !loadSaved(staging, existed) && !existed) {
@@ -3277,6 +3339,7 @@ static void canLoopOnce() {
     runTestFrames(now);
   }
   rpService(now);                      stepDone(3);
+  ccService(now);
   drainTx(BUS_A);                      stepDone(4);
   drainTx(BUS_B);                      stepDone(5);
   if (tick) {

@@ -36,15 +36,17 @@ Press <kbd>?</kbd> on any tab, or click **? Help**, to jump to the help for that
 
 The isolator sits between two separate CAN networks and decides, frame by frame, what crosses:
 
-**Bus A (chassis side: ABS, wheel, gauges, cluster…)  ⇄  Isolator (routes · transforms · generated frames · filter)  ⇄  Bus B (standalone ECU)**
+**Bus A (standalone ECU, port 1A)  ⇄  Isolator (routes · transforms · generated frames · filter)  ⇄  Bus B (chassis side, ports 1B–5B: ABS, wheel, gauges, cluster…)**
 
-By default: **A → B** only what the route table allows (a whitelist), **B → A** everything.
+By default: **B → A** (chassis → ECU) only what the route table allows (a whitelist), **A → B** (ECU → chassis) everything.
+
+Firmware before 2.12.0 called the chassis side Bus A and the ECU Bus B. Only the names changed: each bus is still the same connector, so saved settings and settings files from it keep working; swap is turned off when they are loaded.
 
 For every frame it receives, the isolator decides in this order:
 
 1. **Generated copy?** If the isolator itself builds a frame with this ID (Generated frames tab) and the frame arrived on the *other* bus, it is dropped, so the receiver never sees two sources.
 2. **First matching route.** The route table is read top to bottom; the first row whose ID (or range), ID type (11/29-bit) and direction match decides: *Drop*, or *Pass* (optionally through a transform, rate limit or on-change rule).
-3. **Default.** IDs with no matching row follow the default for that direction (Bus settings). Normally A → B drops (a whitelist that protects the ECU) and B → A passes.
+3. **Default.** IDs with no matching row follow the default for that direction (Bus settings). Normally B → A drops (a whitelist that protects the ECU) and A → B passes.
 
 The isolator also **builds frames on a timer** (Generated frames) from data it caches, and can merge steering-wheel bytes into another frame (Buttons). Frames that cannot be sent within the *TX max age* (50 ms by default) are thrown away rather than sent late.
 
@@ -60,9 +62,9 @@ Live numbers, refreshed once a second.
 - **TX / RX errors** are the controller’s error counters (0 is ideal). **Bus errors** counts error frames seen.
 - **RX overflow** (the isolator couldn’t keep up) and **TX overflow** (the outgoing queue was full) should stay 0. **Stale TX dropped** rises when the far bus can’t take frames (unplugged, ECU off, overloaded).
 - **CPU load** (firmware 2.11.3+): how busy the whole chip was since the page last asked, split into the CAN work (routing, transforms, generated frames, replies to this page), Bluetooth, and the rest (mostly USB). With heavy traffic the true figure is a few percent higher (interrupts that arrive while the chip is idle count as idle). For scale: on the bench, about 78 % load on both buses used about 60 %, with every frame still forwarded within 2 ms. The figure turns red above 80 %: then trim routes, transforms or bus load. Older firmware shows **CPU used by routing** instead, which counted only part of the work and read about half the real load. **Slowest frame**: the longest time one frame took to process. **Longest loop pause** and **Longest wait before routing**: the worst delay in the last second. With nothing connected they stay well under 1 ms; while this page monitors traffic they can reach ~1.5 ms.
-- **Hardware filter** line: whether Bus A’s filter is on, how many IDs it lets through, or why it’s off. Frames it rejects don’t appear in Bus A’s counts.
+- **Hardware filter** line: whether the chassis-side (Bus B) filter is on, how many IDs it lets through, or why it’s off. Frames it rejects don’t appear in Bus B’s counts.
 - **Generated frames**: rate sent, periods skipped because a source frame was missing (*No source*), the bytes sent, and the ECU’s own copy if it still sends one. *Check* compares the constant bits of the ECU copy with the isolator’s: any *constant mismatch* means the definition differs from the ECU’s.
-- **Bus load** (firmware 2.6+): the share of each bus’s capacity in use, from the frames the isolator receives and sends, with the busiest 100 ms as the *peak*. The chart covers the last 15 minutes while the page is connected. Above about 70 % frames start waiting; above 90 % expect delays and TX overflows. With Bus A’s hardware filter on, rejected frames aren’t counted, so Bus A reads low.
+- **Bus load** (firmware 2.6+): the share of each bus’s capacity in use, from the frames the isolator receives and sends, with the busiest 100 ms as the *peak*. The chart covers the last 15 minutes while the page is connected. Above about 70 % frames start waiting; above 90 % expect delays and TX overflows. With the Bus B hardware filter on, rejected frames aren’t counted, so Bus B reads low.
 - **Event history** (firmware 2.6+): every state change (warning, error passive, bus-off, back to normal) and every burst of bus errors, overflows or stale frames since the isolator started, with the time. It is kept on the isolator, so you can drive with the laptop unplugged and read it afterwards, as long as the isolator stayed powered (it is cleared at power-off). Repeats within 2 s are merged into one line with a count.
 
 
@@ -100,7 +102,7 @@ A transform rewrites the frames a route forwards. It is a list of up to 6 steps 
 | Forward only if… | Compares a field’s raw value with a number (=, ≠, <, ≤, >, ≥, has all these bits, has any of these bits). If false the frame is dropped. |
 | Rolling counter | Writes a counter that steps for every forwarded frame and wraps at the field size. |
 
-**Other-frame sources** have a stale time. If that frame is missing or older, the step either drops the frame, is skipped, or (copy steps) writes 0, which reads as “released” for buttons. The isolator caches the source automatically, and Bus A’s hardware filter lets it through.
+**Other-frame sources** have a stale time. If that frame is missing or older, the step either drops the frame, is skipped, or (copy steps) writes 0, which reads as “released” for buttons. The isolator caches the source automatically, and the Bus B hardware filter lets it through.
 
 **Copy step options** (firmware 2.7+):
 
@@ -158,11 +160,11 @@ In a generated frame the checksum is always worked out last, over the finished b
 ## Bus settings tab
 
 - **Bit rates** for each bus (125k / 250k / 500k / 1M). Take effect after Save + restart.
-- **Connectors:** normally Bus A is on CAN0 (Port 1, labelled 1A, white lip) and Bus B on CAN1 (Ports 2–6, labelled 1B–5B, black lips); swap if the harness is the other way round. Only the physical connector changes. Takes effect after Save + restart.
+- **Connectors:** normally Bus A (ECU) is on CAN0 (Port 1A, white lip) and Bus B (chassis) on CAN1 (Ports 1B–5B, black lips), as labelled; swap only if the harness is the other way round. Only the physical connector changes. Takes effect after Save + restart.
 - **120 Ω termination** (firmware 2.9+; hidden on boards without it): one switch for Port 1 (1A, CAN0) and one for Ports 2–6 (1B–5B, CAN1, one bus). Turn it on only if the board is at a physical end of that bus, which with several branches on ports 2–6 it usually isn’t. Works as soon as you Send, without a restart; Save keeps it. It stays with the connector if you swap the buses. Both are off on factory defaults, and loading a settings file from older firmware sets both off. The terminators open whenever the board is unpowered, restarting or being flashed, and on firmware older than 2.9. The status shows what is commanded: the board can’t measure termination.
 - **This board** (firmware 2.10+, while connected): a name to tell boards apart, shown at the top of the page, and the board’s unique hardware ID. “Set name” stores it at once, with no Send or Save; do it with the engine off. An empty name removes it. The name stays with the board: settings files don’t carry it, and a factory reset keeps it.
-- **IDs not in the route table:** A → B *Drop* (whitelist) is what protects the ECU from the chassis bus. B → A *Pass* keeps every chassis-side device that listens to the ECU working.
-- **Hardware filter on Bus A:** the CAN controller rejects chassis-side frames the isolator has no use for, so they cost no CPU. Worked out from the routes automatically. It is off when A → B passes unrouted IDs or when anything needed from Bus A is 29-bit (in this mode the hardware rejects every 29-bit frame), and opens while the sniffer or monitor captures Bus A, and for 30 seconds after. Opening or closing it restarts Bus A’s controller for a moment, which can drop a frame; the 30 seconds keep that to twice in that time, however often the sniffer is started and stopped.
+- **IDs not in the route table:** B → A *Drop* (whitelist) is what protects the ECU from the chassis bus. A → B *Pass* keeps every chassis-side device that listens to the ECU working.
+- **Hardware filter on Bus B:** the CAN controller rejects chassis-side frames the isolator has no use for, so they cost no CPU. Worked out from the routes automatically. It is off when B → A passes unrouted IDs or when anything needed from Bus B is 29-bit (in this mode the hardware rejects every 29-bit frame), and opens while the sniffer or monitor captures Bus B, and for 30 seconds after. Opening or closing it restarts Bus B’s controller for a moment, which can drop a frame; the 30 seconds keep that to twice in that time, however often the sniffer is started and stopped.
 - **TX max age:** a frame that can’t be sent within this time is discarded instead of sent late. Keep it a little above your slowest important period.
 
 
@@ -173,7 +175,7 @@ Lists every ID received on each bus (up to 200 per bus), how often it arrives, i
 - **+ route** adds a route row for that ID in the matching direction.
 - **monitor** opens it in the frame monitor and bit analyzer.
 
-The sniffer only runs while this tab is open (it stops by itself 5 seconds after the page stops asking), and Bus A’s hardware filter opens while it runs so you see everything.
+The sniffer only runs while this tab is open (it stops by itself 5 seconds after the page stops asking), and the Bus B hardware filter opens while it runs so you see everything.
 
 ### What changed? (firmware 2.6+)
 
@@ -225,7 +227,7 @@ Records frames with their timing, using the frame monitor: either everything on 
 
 Load a log file (candump `-l` logs, CSV from this tool or SavvyCAN, Vector `.asc`), or use the last recording. Each channel in the file is replayed one of these ways:
 
-- **Feed in as received on Bus A / B:** each frame goes through the isolator exactly as if it had arrived on that bus: routes, rate limits, transforms, generated-frame sources. Use it on the bench: replay a drive recorded on Bus A into the isolator with only the ECU (or a dash) connected, and check what comes out with the monitor (A TX / B TX). These frames are counted as received on Status but not in the bus load.
+- **Feed in as received on Bus A / B:** each frame goes through the isolator exactly as if it had arrived on that bus: routes, rate limits, transforms, generated-frame sources. Use it on the bench: replay a drive recorded on the chassis side (Bus B) into the isolator with only the ECU (or a dash) connected, and check what comes out with the monitor (A TX / B TX). These frames are counted as received on Status but not in the bus load.
 - **Send on Bus A / B:** puts the frames straight onto the bus, bypassing the route table, like test frames.
 - **Skip** leaves that channel out.
 
@@ -255,7 +257,7 @@ Load CAN database files (`.dbc`), such as your ECU maker’s files or your steer
 
 ### Export a DBC of what the isolator sends
 
-Writes a `.dbc` file of the frames the isolator puts on one bus (choose Bus B for the ECU side): routed frames, after any ID change, and generated frames, with the signals inside them. Load it into your ECU software to set up its receive messages instead of typing bit positions by hand.
+Writes a `.dbc` file of the frames the isolator puts on one bus (choose Bus A for the ECU side): routed frames, after any ID change, and generated frames, with the signals inside them. Load it into your ECU software to set up its receive messages instead of typing bit positions by hand.
 
 - Signals come from your loaded DBC files (for the bus each frame comes from) and your saved analyzer signals.
 - They follow the frames through transforms: bytes merged from another frame keep their own signal names in their new place (for example the wheel’s button bits inside the ABS frame), and signals overwritten by a step are left out.
@@ -264,9 +266,18 @@ Writes a `.dbc` file of the frames the isolator puts on one bus (choose Bus B fo
 - Where two signals cover the same bits, the one written later wins, as it does in the frame. ID ranges are left out (a DBC lists single IDs). It describes the settings in this page, including unsent edits.
 
 
+## Configuration over CAN (firmware 2.12+)
+
+The **AstoCAN Config** app on a Mac can find the board and send it the same commands as USB, through a Kvaser adapter on the chassis side (Bus B, ports 1B–5B, or the car's OBD/CAN port). It is on by default. Use it with the car parked.
+
+- The app's frames are 29-bit IDs starting `0x1FFA…`. The board never forwards them to the ECU.
+- The chassis-side hardware filter can't pass 29-bit frames and the car's 11-bit IDs at the same time, so the app first sends one 11-bit **wake-up** frame on `0x7FE` (data `D1 01 57 41 4B 45 00 00`). The filter then stays open until 60 seconds after the app's last message, plus 30 seconds. A `0x7FE` frame with other data is routed normally. If something in your car uses `0x7FE`, choose another ID.
+- Commands from CAN are refused while the board is in use over USB (and for 3 seconds after), and the sniffer, monitor, replay, firmware updates and Bluetooth pairing need USB.
+- Over USB: `canconf` shows the settings and counters; `canconf off` / `on`, `canconf wake <id>`, `canconf prefix <n>` and `canconf node <n>|auto` change them (saved at once, not part of the settings file).
+
 ## Monitoring over Bluetooth (firmware 2.11+)
 
-Watch the board without a cable. **Over Bluetooth the board can only be watched.** Changing settings, sending frames, replay and firmware always need USB, and the board itself refuses them over Bluetooth, whatever program asks. (Starting the sniffer, or a monitor on Bus A RX, opens Bus A’s hardware filter, as it does over USB.)
+Watch the board without a cable. **Over Bluetooth the board can only be watched.** Changing settings, sending frames, replay and firmware always need USB, and the board itself refuses them over Bluetooth, whatever program asks. (Starting the sniffer, or a monitor on B RX, opens the Bus B hardware filter, as it does over USB.)
 
 ### Turn it on
 
@@ -310,7 +321,7 @@ Gateway7 has no antenna of its own: connect a 2.4 GHz antenna with an **MHF III 
 
 ### Let a new chassis-side ID through to the ECU
 
-1. ID sniffer → Start; find the ID on Bus A (it shows *Default: drop*).
+1. ID sniffer → Start; find the ID on Bus B (it shows *Default: drop*).
 2. Click **+ route**. On Routes, add a Note and, if the ECU doesn’t need every frame, a Min ms.
 3. Send to board, check the sniffer now says *Row n: pass* and the ECU sees it, then Save.
 
@@ -328,9 +339,9 @@ Without firmware 2.6: Sniffer → **monitor** on the ID, press the button a few 
 
 ### Test settings at your desk with a recording from the car
 
-1. In the car: Record & replay → record everything on A RX (and B RX) for a few minutes of driving → Save as candump log.
-2. At the desk, with only the ECU or the dash connected: load the log, set A RX to *Feed in as received on Bus A*, Start replay.
-3. Watch the result with the frame monitor (B TX) or the Graph tab, change routes or transforms, Send, and replay again.
+1. In the car: Record & replay → record everything on B RX (and A RX) for a few minutes of driving → Save as candump log.
+2. At the desk, with only the ECU or the dash connected: load the log, set B RX to *Feed in as received on Bus B*, Start replay.
+3. Watch the result with the frame monitor (A TX) or the Graph tab, change routes or transforms, Send, and replay again.
 
 ### Make a module accept a frame with a checksum
 
@@ -340,7 +351,7 @@ Without firmware 2.6: Sniffer → **monitor** on the ID, press the button a few 
 
 ### Set up the ECU to receive what the isolator sends
 
-DBC files → **Export a DBC of what the isolator sends** → Bus B → Download, then import it in the ECU software. Load the DBC files for your chassis devices first so their signals are named.
+DBC files → **Export a DBC of what the isolator sends** → Bus A → Download, then import it in the ECU software. Load the DBC files for your chassis devices first so their signals are named.
 
 ### Find out what went wrong on a drive
 
@@ -461,7 +472,7 @@ The page couldn’t stream frames fast enough: keep this tab in front (browsers 
 
 ### Bus load is high
 
-Above about 70 % frames start to queue. Look for chatty IDs in the sniffer and slow them with Min ms on their routes; check that A → B isn’t forwarding unrouted IDs (Bus settings).
+Above about 70 % frames start to queue. Look for chatty IDs in the sniffer and slow them with Min ms on their routes; check that B → A isn’t forwarding unrouted IDs (Bus settings).
 
 ### An update failed or rolled back
 
@@ -469,7 +480,7 @@ The board keeps running its previous firmware. Check the file is the app image (
 
 ### The LED is blue while both buses have traffic
 
-With Bus A’s hardware filter on, only frames the isolator needs count as Bus A traffic.
+With the Bus B hardware filter on, only frames the isolator needs count as Bus B traffic.
 
 
 ## Status LED
@@ -520,7 +531,7 @@ The controller removed itself from the bus after too many errors; the isolator r
 120 Ω between CAN-H and CAN-L at each physical end of a bus (about 60 Ω measured across a correctly terminated bus with power off).
 
 **Whitelist**  
-Only explicitly routed IDs pass; the default for A → B.
+Only explicitly routed IDs pass; the default for B → A (chassis → ECU).
 
 **Rolling counter**  
 A field that steps every frame so receivers can detect missing or repeated frames.

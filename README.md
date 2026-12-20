@@ -20,7 +20,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/banner-dark.svg">
-    <img src="docs/images/banner-light.svg" width="760" alt="Bus A (chassis side) ⇄ Isolator ⇄ Bus B (standalone ECU)">
+    <img src="docs/images/banner-light.svg" width="760" alt="Bus A (standalone ECU) ⇄ Isolator ⇄ Bus B (chassis side)">
   </picture>
 </p>
 
@@ -39,13 +39,13 @@ The isolator splits the network in two:
 
 | Feature | What it does |
 |---|---|
-| 🔀 **Routes** | First-match route table (up to 128 rows): pass or drop by ID or range, per direction, with rate limit, on-change + heartbeat, and a transform. Unrouted A → B traffic is dropped by default (a whitelist). |
+| 🔀 **Routes** | First-match route table (up to 128 rows): pass or drop by ID or range, per direction, with rate limit, on-change + heartbeat, and a transform. Unrouted chassis → ECU (B → A) traffic is dropped by default (a whitelist). |
 | 🛠 **Transforms** | Rewrite frames in flight: change the ID or length, set or clear bits, copy scaled or masked fields from this or another frame (e.g. merge steering-wheel buttons into the ABS frame, catching short presses), add rolling counters, or forward only if a condition holds. A "Try it" panel uses the firmware's own math. |
 | ⏱ **Generated frames** | Up to 8 frames the isolator builds on a timer from cached source data (scale, offset, counters, checksums/CRC-8), e.g. dash frames the ECU can't produce. They stop automatically when their source goes stale. |
 | #️⃣ **Checksums** | Sum, XOR, nibble and CRC-8 checksums (with presets such as SAE J1850 and AUTOSAR) for modules that reject frames without a valid one. |
 | 📄 **DBC export** | Writes a `.dbc` of exactly what the isolator sends on a bus — merged bytes keep their signal names, rescaled copies their units — ready to import into the ECU software. |
 | 🔌 **Switchable termination** | Turn the 120 Ω terminator of each bus on or off from the page. |
-| 🛡 **Hardware filter** | Bus A's CAN controller rejects frames nothing needs, so a flooded chassis bus costs no CPU. |
+| 🛡 **Hardware filter** | The chassis side's (Bus B) CAN controller rejects frames nothing needs, so a flooded chassis bus costs no CPU. |
 | 🔍 **Find signals** | ID sniffer, frame monitor with a bit analyzer, and **What changed?**, which finds the bit behind a button or switch by comparing a "background" capture with the action. |
 | 📈 **Graph** | Plot DBC or hand-defined signals over time, live or from a recording, with a crosshair synced across charts. |
 | ⏺ **Record & replay** | Record a drive and save it as a candump log or CSV. Replay it (or a SavvyCAN / Vector log) *into* the isolator to test settings at your desk, or onto a bus. |
@@ -92,8 +92,8 @@ The isolator splits the network in two:
    <img src="docs/images/screen-start.png" width="640" alt="Start screen of the config tool">
 
 4. **Wire it in:**
-   - Bus A (Port 1, labelled **1A** with a white lip) goes to the chassis side and Bus B (Ports 2–6, labelled **1B–5B** with black lips) to the ECU. Swap them under **Bus settings** if you need the five ports on the chassis side.
-   - Bus B needs the board's 120 Ω termination if the board is at the end of that bus (it usually is): turn it on under **Bus settings**.
+   - Bus A (Port 1A, white lip) goes to the ECU and Bus B (Ports 1B–5B, black lips) to the chassis side, as the labels say. (Firmware before 2.12.0 used the opposite names; only the names changed, and saved settings keep working.)
+   - Bus A needs the board's 120 Ω termination if the board is at the end of that bus (it usually is): turn it on under **Bus settings**.
    - The Status tab should show both buses *Active*.
 
 > [!TIP]
@@ -117,7 +117,7 @@ For every frame received, the isolator decides in this order:
 
 1. **Generated copy?** If the isolator builds a frame with this ID itself and it arrives on the *other* bus, it is dropped, so receivers never see two sources.
 2. **First matching route:** the table is read top to bottom. The first row whose ID (or range), 11/29-bit type and direction match decides: drop, or pass (optionally rate-limited, on-change, or through a transform).
-3. **Default:** unrouted A → B is dropped (whitelist); unrouted B → A passes.
+3. **Default:** unrouted B → A (chassis → ECU) is dropped (whitelist); unrouted A → B (ECU → chassis) passes.
 
 Frames that can't be sent within the *TX max age* (50 ms) are discarded rather than sent late.
 </details>
@@ -125,7 +125,7 @@ Frames that can't be sent within the *TX max age* (50 ms) are discarded rather t
 <details>
 <summary><b>Let a new chassis-side ID through to the ECU</b></summary>
 
-1. **ID sniffer** → Start, and find the ID on Bus A. It shows *Default: drop*.
+1. **ID sniffer** → Start, and find the ID on Bus B. It shows *Default: drop*.
 2. Click **+ route**. On **Routes**, add a note, and a *Min ms* if the ECU doesn't need every frame.
 3. **Send to board**, check the sniffer now says *Row n: pass*, then **Save to board**.
 </details>
@@ -142,7 +142,7 @@ Frames that can't be sent within the *TX max age* (50 ms) are discarded rather t
 <summary><b>Merge steering-wheel buttons into another frame</b></summary>
 
 1. **Transforms → + Merge bytes from another frame.**
-2. Set the source to the wheel frame (Bus A, its ID) and pick which wheel byte goes into which byte, one copy step per byte. *If missing or stale: write 0* makes the buttons read “released” when the wheel goes quiet. Tick *catch short presses* for bytes where each bit is one button.
+2. Set the source to the wheel frame (Bus B, its ID) and pick which wheel byte goes into which byte, one copy step per byte. *If missing or stale: write 0* makes the buttons read “released” when the wheel goes quiet. Tick *catch short presses* for bytes where each bit is one button.
 3. On **Routes**, pick the transform in the Transform column of the frame that should carry the buttons (e.g. the ABS frame), then **Send** and **Save**.
 
 Settings from before firmware 2.7 used a separate Buttons tab; **Transforms → Convert to a transform** turns it into exactly this.
@@ -169,16 +169,16 @@ Settings from before firmware 2.7 used a separate Buttons tab; **Transforms → 
 <summary><b>Set up the ECU to receive what the isolator sends</b></summary>
 
 1. Load the DBC files for your chassis devices (wheel, ABS…) on the **DBC files** tab, so their signals have names.
-2. **DBC files → Export a DBC of what the isolator sends → Bus B (to the ECU) → Download .dbc.**
+2. **DBC files → Export a DBC of what the isolator sends → Bus A (to the ECU) → Download .dbc.**
 3. Import it in the ECU software. Merged bytes (e.g. wheel buttons inside the ABS frame) appear under their own names at their new position, and rescaled copies keep their units.
 </details>
 
 <details>
 <summary><b>Test settings at your desk with a recorded drive</b></summary>
 
-1. In the car: **Record & replay** → record A RX (and B RX) → **Save as candump log**.
-2. At the desk, with only the ECU or dash connected: load the log, set A RX to *Feed in as received on Bus A*, **Start replay**.
-3. Watch the result in the **Frame monitor** (B TX) or the **Graph** tab, adjust, Send, and replay again.
+1. In the car: **Record & replay** → record B RX (and A RX) → **Save as candump log**.
+2. At the desk, with only the ECU or dash connected: load the log, set B RX to *Feed in as received on Bus B*, **Start replay**.
+3. Watch the result in the **Frame monitor** (A TX) or the **Graph** tab, adjust, Send, and replay again.
 </details>
 
 <details>

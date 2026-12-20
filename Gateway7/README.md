@@ -4,7 +4,7 @@
 
 > [!IMPORTANT]
 > Rev C1 is the build to order. A first batch of five has been built and flashed. One board passed bench tests (2026-12-06), running from USB with Port 1 cabled to Ports 2–6, and a board is now installed in a car, powered from 12 V through the ports, and working:
-> - **Verified:** both CAN channels at 500 kbit/s with no bus errors, routing and filtering (drop, pass, ranges, rate limit, heartbeat, 29-bit IDs, both directions), the Bus A hardware filter, both termination relays, 12 V power through the ports, use in a car with transforms and generated frames, the status LED colors from 3.3 V, and Bluetooth monitoring with an external antenna (2026-12-19: paired and monitored from a laptop).
+> - **Verified:** both CAN channels at 500 kbit/s with no bus errors, routing and filtering (drop, pass, ranges, rate limit, heartbeat, 29-bit IDs, both directions), the chassis-side hardware filter, both termination relays, 12 V power through the ports, use in a car with transforms and generated frames, the status LED colors from 3.3 V, and Bluetooth monitoring with an external antenna (2026-12-19: paired and monitored from a laptop).
 > - **Not yet tested:** other bit rates.
 >
 > Work through [First power-up](#first-power-up) on every new board before connecting it to a car. Rev C is deprecated.
@@ -49,12 +49,12 @@ Rev C1 replaces rev C. Rev C's files remain only in the git history.
 
 | Port | Label | Lip | Connector | Default bus |
 |---|---|---|---|---|
-| 1 (far end from USB) | **1A** | White | CAN0 | Bus A, chassis side |
-| 2–6 (Port 6 next to USB) | **1B**, **2B**, **3B**, **4B**, **5B** | Black | CAN1 | Bus B, standalone ECU |
+| 1 (far end from USB) | **1A** | White | CAN0 | Bus A, standalone ECU |
+| 2–6 (Port 6 next to USB) | **1B**, **2B**, **3B**, **4B**, **5B** | Black | CAN1 | Bus B, chassis side |
 
 Each port is laser-etched with its label on its front face. The housing is black, and the single port (1A) has a **white** top lip; the five (1B–5B) have black lips, like the rest of the housing. The white lip picks out the single port at a glance, even with plugs fitted and the labels out of sight. The number counts ports within a bus, the letter is the bus. 1B–5B are all the same bus, so it doesn't matter which of them a device uses.
 
-The letters match the default connectors. If the five-port side should be the chassis side, use **Bus settings → Connectors → Swapped**, save and restart: the 1A port then carries Bus B and 1B–5B carry Bus A, so the etched letters no longer match the bus names in the config tool.
+The letters match the bus names in the config tool with the default connectors (since firmware 2.12.0; before that, the tool called the chassis side Bus A).
 
 Every port has the same four contacts, marked on the top of the board with the DTM cavity number:
 

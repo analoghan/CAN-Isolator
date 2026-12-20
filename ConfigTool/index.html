@@ -520,6 +520,7 @@ async function openPort(port, quiet, keepEdits) {
     state.connected = true;
     startPolling();
     if (!quiet) toast('Connected to ' + h.fw + ' ' + h.ver);
+    if (!h.features?.includes('ecuA')) toast('This board runs firmware ' + h.ver + ', which calls the chassis side Bus A and the ECU Bus B: the opposite of this page. Update it to 2.12.0 or newer (Firmware tab) before changing settings.', true);
   } catch (e) {
     if (!quiet) toast(e.message + (port.ble ? '. The board may be in use over USB, or not paired.' : '. Is this a CANisolator running firmware 2.0 or newer?'), true);
     await disconnect();
@@ -720,12 +721,12 @@ const WHERE = { 1: 'A RX', 2: 'B RX', 4: 'A TX', 8: 'B TX' };
 
 // Switchable 120 ohm termination (Gateway7). Stored per physical connector.
 const hasTerm = () => !!state.hello?.term;
-const TERM_NAME = ['Port 1 (CAN0)', 'Ports 2–6 (CAN1)'];
+const TERM_NAME = ['Port 1A (CAN0)', 'Ports 1B–5B (CAN1)'];
 
-const DIR_LABEL = { 1: 'A → B', 2: 'B → A', 3: 'Both' };
+const DIR_LABEL = { 1: 'A → B (ECU → chassis)', 2: 'B → A (chassis → ECU)', 3: 'Both' };
 const XF_LABEL = { none: '—', mergeButtons: 'Merge wheel buttons' };
 const STATE_NAME = ['Active', 'Warning', 'Error passive', 'Bus-off'];
-const BUS_NAME = ['Bus A · chassis side', 'Bus B · standalone ECU'];
+const BUS_NAME = ['Bus A · standalone ECU', 'Bus B · chassis side'];
 
 // board 'cfg' JSON -> page model
 function fromBoard(c) {
@@ -1124,9 +1125,9 @@ function emptyView() {
     h('h2', {}, 'Connect the isolator'),
     h('p', { class: 'lead' }, 'Set up routes, transforms and generated frames, and watch both CAN buses live.'),
     h('div', { class: 'diagram', 'aria-hidden': 'true' },
-      h('div', { class: 'node a' }, 'Bus A', h('small', {}, 'chassis side')), h('span', { class: 'arrow' }, '⇄'),
+      h('div', { class: 'node a' }, 'Bus A', h('small', {}, 'standalone ECU')), h('span', { class: 'arrow' }, '⇄'),
       h('div', { class: 'node iso' }, 'Isolator', h('small', {}, 'Gateway7 · USB-C')), h('span', { class: 'arrow' }, '⇄'),
-      h('div', { class: 'node b' }, 'Bus B', h('small', {}, 'standalone ECU'))),
+      h('div', { class: 'node b' }, 'Bus B', h('small', {}, 'chassis side'))),
     h('div', { class: 'steps' },
       h('div', { class: 'step' }, h('b', {}, h('span', { class: 'num' }, '1'), 'Plug in'), 'Connect the isolator to this computer with a USB-C data cable.'),
       h('div', { class: 'step' }, h('b', {}, h('span', { class: 'num' }, '2'), 'Close other tools'), 'Quit serial monitors (PlatformIO, Arduino IDE): only one program can use the port.'),
@@ -1206,15 +1207,15 @@ function statusView() {
         h('tbody', {}, gen))));
 }
 
-const HWF_WHY = { 1: 'off in Bus settings', 2: 'off: unrouted A → B IDs are forwarded', 3: 'off: something needs a 29-bit ID from Bus A',
-  4: 'open while the sniffer or monitor captures Bus A (and for 30 s after)', 5: 'off: a filter check or change failed (tried again when settings are sent)', 6: 'off: Bus A controller not running' };
+const HWF_WHY = { 1: 'off in Bus settings', 2: 'off: unrouted B → A (chassis → ECU) IDs are forwarded', 3: 'off: something needs a 29-bit ID from the chassis side',
+  4: 'open while the sniffer or monitor captures Bus B (and for 30 s after)', 5: 'off: a filter check or change failed (tried again when settings are sent)', 6: 'off: Bus B controller not running', 7: 'open for a configuration session over CAN (closes 60 s after the app’s last message, plus 30 s)' };
 function hwfLine(f) {
   if (!f) return null;
   const on = f.active && f.why === 0;
   return h('p', { class: 'hint', style: 'margin:12px 0 0' },
     h('span', { class: 'badge ' + (on ? 'ok' : f.why === 4 ? 'warn' : '') }, on ? 'Filter on' : 'Filter ' + (f.why === 4 ? 'open' : 'off')), ' ',
-    on ? `Bus A hardware filter passes ${f.pass} of 2048 11-bit IDs (${f.need} needed) and rejects all 29-bit frames. Rejected frames don’t appear in Bus A’s counts.`
-       : `Bus A hardware filter ${HWF_WHY[f.why] || 'off'}.`);
+    on ? `Chassis-side (Bus B) hardware filter passes ${f.pass} of 2048 11-bit IDs (${f.need} needed) and rejects all 29-bit frames. Rejected frames don’t appear in Bus B’s counts.`
+       : `Chassis-side (Bus B) hardware filter ${HWF_WHY[f.why] || 'off'}.`);
 }
 
 function kv(label, val, small, bad) {
@@ -1282,8 +1283,8 @@ function routesView() {
   return h('div', {},
     h('div', { class: 'panel' },
       h('h2', {}, 'Route table'),
-      h('p', { class: 'hint' }, 'The first row that matches a frame’s ID, ID type and direction decides what happens to it. IDs are shown in ', isHex() ? 'hex' : 'decimal', ' (switch at the top; typing 0x… always means hex). Put specific Drop rows above any ranges they should override. IDs with no row follow the defaults on the Bus settings tab (now: A → B ',
-        h('b', {}, m.def[0] ? 'pass' : 'drop'), ', B → A ', h('b', {}, m.def[1] ? 'pass' : 'drop'), ').'),
+      h('p', { class: 'hint' }, 'The first row that matches a frame’s ID, ID type and direction decides what happens to it. IDs are shown in ', isHex() ? 'hex' : 'decimal', ' (switch at the top; typing 0x… always means hex). Put specific Drop rows above any ranges they should override. IDs with no row follow the defaults on the Bus settings tab (now: B → A, chassis → ECU ',
+        h('b', {}, m.def[1] ? 'pass' : 'drop'), ', A → B, ECU → chassis ', h('b', {}, m.def[0] ? 'pass' : 'drop'), ').'),
       h('div', { class: 'toolbar' },
         h('button', { disabled: m.routes.length >= max, onclick: () => addRoute({}) }, '+ Add route'),
         h('input', { placeholder: 'Filter by ID or note…', value: routeFilter, oninput: (e) => { routeFilter = e.target.value; const pos = e.target.selectionStart; renderTab(false); const el = $('#main input[placeholder^="Filter"]'); el.focus(); el.setSelectionRange(pos, pos); } }),
@@ -1358,7 +1359,7 @@ function buttonsView() {
       h('p', { class: 'hint' }, 'Rows that use the “Merge wheel buttons” transform get these wheel bytes copied in. ',
         mergeRows.length ? ['Used by: ', mergeRows.map(({ r, i }) => `row ${i + 1} (${fmtId(r.first, r.ext)}${r.note ? ' ' + r.note : ''})`).join(', '), '.']
                          : h('b', {}, 'No route uses it at the moment.')),
-      h('div', { class: 'field' }, h('label', {}, 'Steering wheel frame ID (Bus A)'),
+      h('div', { class: 'field' }, h('label', {}, 'Steering wheel frame ID (Bus B, chassis side)'),
         h('div', {}, btnIdInput, ' ', h('label', {}, h('input', { type: 'checkbox', checked: m.btnExt, onchange: (e) => { m.btnExt = e.target.checked ? 1 : 0; markDirty(); renderTab(false); } }), ' 29-bit'))),
       h('div', { class: 'field' }, h('label', {}, 'Wheel timeout'),
         h('div', {}, h('input', { class: 'ms', value: m.btnStale, oninput: (e) => { const v = parseIntSafe(e.target.value); e.target.classList.toggle('bad', !(v >= 10 && v <= 5000)); m.btnStale = v; markDirty(); } }), ' ms'),
@@ -1388,26 +1389,26 @@ function settingsView() {
   return h('div', {},
     h('div', { class: 'panel' },
       h('h2', {}, 'Buses'),
-      h('div', { class: 'field' }, h('label', {}, 'Bus A (chassis side) bit rate'), h('div', {}, baudSel(0), restart(hw && m.baud[0] !== hw.baud[0]))),
-      h('div', { class: 'field' }, h('label', {}, 'Bus B (standalone ECU) bit rate'), h('div', {}, baudSel(1), restart(hw && m.baud[1] !== hw.baud[1]))),
+      h('div', { class: 'field' }, h('label', {}, 'Bus A (standalone ECU) bit rate'), h('div', {}, baudSel(0), restart(hw && m.baud[0] !== hw.baud[0]))),
+      h('div', { class: 'field' }, h('label', {}, 'Bus B (chassis side) bit rate'), h('div', {}, baudSel(1), restart(hw && m.baud[1] !== hw.baud[1]))),
       h('div', { class: 'field' }, h('label', {}, 'Connectors'),
-        h('div', {}, yesno(m.swap, v => m.swap = v, 'Swapped: Bus A on Ports 2–6 (CAN1), Bus B on Port 1 (CAN0)', 'Normal: Bus A on Port 1 (CAN0), Bus B on Ports 2–6 (CAN1)'), restart(hw && m.swap !== hw.swap)),
-        h('p', { class: 'hint' }, 'Only the physical connector changes; A is always the chassis side and B the ECU.'))),
+        h('div', {}, yesno(m.swap, v => m.swap = v, 'Swapped: Bus A on Ports 1B–5B (CAN1), Bus B on Port 1A (CAN0)', 'Normal: Bus A on Port 1A (CAN0), Bus B on Ports 1B–5B (CAN1)'), restart(hw && m.swap !== hw.swap)),
+        h('p', { class: 'hint' }, 'Only the physical connector changes; A is always the ECU and B the chassis side. Leave it on Normal to match the port labels.'))),
     termPanel(m, hw, yesno),
     namePanel(),
     blePinPanel(),
     h('div', { class: 'panel' },
       h('h2', {}, 'IDs not in the route table'),
-      h('div', { class: 'field' }, h('label', {}, 'A → B (chassis → ECU)'), h('div', {}, yesno(m.def[0], v => m.def[0] = v, 'Pass', 'Drop (whitelist)')),
+      h('div', { class: 'field' }, h('label', {}, 'B → A (chassis → ECU)'), h('div', {}, yesno(m.def[1], v => m.def[1] = v, 'Pass', 'Drop (whitelist)')),
         h('p', { class: 'hint' }, 'Drop = only routed IDs reach the ECU. This is what protects the ECU from the chassis bus.')),
-      h('div', { class: 'field' }, h('label', {}, 'B → A (ECU → chassis)'), h('div', {}, yesno(m.def[1], v => m.def[1] = v, 'Pass', 'Drop (whitelist)')),
+      h('div', { class: 'field' }, h('label', {}, 'A → B (ECU → chassis)'), h('div', {}, yesno(m.def[0], v => m.def[0] = v, 'Pass', 'Drop (whitelist)')),
         h('p', { class: 'hint' }, 'Pass = every ECU frame reaches the chassis bus, as it did before the isolator.'))),
     h('div', { class: 'panel' },
-      h('h2', {}, 'Hardware filter on Bus A'),
+      h('h2', {}, 'Hardware filter on Bus B (chassis side)'),
       h('div', { class: 'field' }, h('label', {}, 'Filter the chassis side'),
         h('div', {}, yesno(m.hwFilterA ?? 1, v => m.hwFilterA = v, 'On (recommended)', 'Off')),
-        h('p', { class: 'hint' }, 'The CAN controller itself rejects Bus A frames the isolator has no use for, so they cost no CPU time. Worked out from the route table automatically: it passes the IDs of A → B routes, the steering wheel frame and any generated-frame source on Bus A. ',
-          'It is only used while unrouted A → B IDs are dropped and nothing needed from Bus A is 29-bit (in that mode the hardware rejects every 29-bit frame). It opens by itself while the sniffer or monitor captures Bus A. Frames it rejects are not counted in Bus A’s “received” numbers.'))),
+        h('p', { class: 'hint' }, 'The CAN controller itself rejects chassis-side frames the isolator has no use for, so they cost no CPU time. Worked out from the route table automatically: it passes the IDs of B → A routes, the steering wheel frame and any generated-frame source on Bus B. ',
+          'It is only used while unrouted B → A IDs are dropped and nothing needed from Bus B is 29-bit (in that mode the hardware rejects every 29-bit frame). It opens by itself while the sniffer or monitor captures Bus B. Frames it rejects are not counted in Bus B’s “received” numbers.'))),
     h('div', { class: 'panel' },
       h('h2', {}, 'Timing'),
       h('div', { class: 'field' }, h('label', {}, 'TX max age'),
@@ -2021,7 +2022,7 @@ function sendView() {
       h('p', { class: 'hint' }, 'Puts a frame straight onto a bus, bypassing the route table. Useful on the bench, or to check how a device reacts. Repeating frames stop by themselves if this page closes or the cable is pulled (5 s).'),
       h('div', { class: 'field' }, h('label', {}, 'Send on'),
         h('div', {}, h('select', { onchange: (e) => f.bus = +e.target.value },
-          h('option', { value: 0, selected: f.bus === 0 }, 'Bus A · chassis side'), h('option', { value: 1, selected: f.bus === 1 }, 'Bus B · standalone ECU')))),
+          h('option', { value: 0, selected: f.bus === 0 }, 'Bus A · standalone ECU'), h('option', { value: 1, selected: f.bus === 1 }, 'Bus B · chassis side')))),
       h('div', { class: 'field' }, h('label', {}, `ID (${isHex() ? 'hex' : 'dec'})`),
         h('div', {}, idIn, ' ', h('label', {}, h('input', { type: 'checkbox', checked: f.ext, onchange: (e) => { f.ext = e.target.checked ? 1 : 0; rerender(); } }), ' 29-bit'))),
       h('div', { class: 'field' }, h('label', {}, 'Length'),
@@ -2498,7 +2499,7 @@ function dbcView() {
     h('td', {}, f.name),
     h('td', { class: 'num' }, f.db.count), h('td', { class: 'num' }, f.db.signals),
     h('td', {}, h('select', { onchange: (e) => { f.bus = +e.target.value; dbcSave(); renderTab(false); } },
-      [[-1, 'Either bus'], [0, 'Bus A · chassis side'], [1, 'Bus B · standalone ECU']].map(([v, t]) => h('option', { value: v, selected: f.bus === v }, t)))),
+      [[-1, 'Either bus'], [0, 'Bus A · standalone ECU'], [1, 'Bus B · chassis side']].map(([v, t]) => h('option', { value: v, selected: f.bus === v }, t)))),
     h('td', {}, h('button', { class: 'small', disabled: i === 0, title: 'Earlier files win when two define the same ID', onclick: () => { [dbcState.files[i - 1], dbcState.files[i]] = [dbcState.files[i], dbcState.files[i - 1]]; dbcSave(); renderTab(false); } }, '↑'),
       ' ', h('button', { class: 'small danger', onclick: () => { if (confirm(`Remove ${f.name}?`)) { dbcState.files.splice(i, 1); dbcSave(); renderTab(false); } } }, 'Remove'))));
 
@@ -3067,21 +3068,21 @@ const HELP = [
   { id: 'concepts', group: 'Basics', title: 'How the isolator works', html: `
 <p>The isolator sits between two separate CAN networks and decides, frame by frame, what crosses:</p>
 <div class="help-diagram">
-  <div class="hd-box hd-a">Bus A<small>chassis side: ABS, wheel, gauges, cluster…</small></div>
+  <div class="hd-box hd-a">Bus A<small>standalone ECU · port 1A</small></div>
   <div class="hd-arrow">⇄</div>
   <div class="hd-box hd-iso">Isolator<small>routes · transforms · generated frames · filter</small></div>
   <div class="hd-arrow">⇄</div>
-  <div class="hd-box hd-b">Bus B<small>standalone ECU</small></div>
+  <div class="hd-box hd-b">Bus B<small>chassis side · ports 1B–5B: ABS, wheel, gauges, cluster…</small></div>
 </div>
-<p class="muted" style="margin-top:0">By default: <b>A → B</b> only what the route table allows (a whitelist), <b>B → A</b> everything.</p>
+<p class="muted" style="margin-top:0">By default: <b>B → A</b> (chassis → ECU) only what the route table allows (a whitelist), <b>A → B</b> (ECU → chassis) everything.</p>
 <p>For every frame it receives, the isolator decides in this order:</p>
 <ol>
 <li><b>Generated copy?</b> If the isolator itself builds a frame with this ID (Generated frames tab) and the frame arrived on the <i>other</i> bus, it is dropped, so the receiver never sees two sources.</li>
 <li><b>First matching route.</b> The route table is read top to bottom; the first row whose ID (or range), ID type (11/29-bit) and direction match decides: <i>Drop</i>, or <i>Pass</i> (optionally through a transform, rate limit or on-change rule).</li>
-<li><b>Default.</b> IDs with no matching row follow the default for that direction (Bus settings). Normally A → B drops (a whitelist that protects the ECU) and B → A passes.</li>
+<li><b>Default.</b> IDs with no matching row follow the default for that direction (Bus settings). Normally B → A drops (a whitelist that protects the ECU) and A → B passes.</li>
 </ol>
 <p>The isolator also <b>builds frames on a timer</b> (Generated frames) from data it caches, and can merge steering-wheel bytes into another frame (Buttons). Frames that cannot be sent within the <i>TX max age</i> (50 ms by default) are thrown away rather than sent late.</p>
-<p>A is always the chassis side and B the ECU, whichever physical connector they’re on (see <i>Connectors</i> under Bus settings).</p>` },
+<p>A is always the ECU and B the chassis side, matching the port labels (1A, 1B–5B). Firmware before 2.12.0 used the opposite names; its settings keep working, with swap turned off.</p>` },
 
   { id: 'status', group: 'Tabs', title: 'Status tab', html: `
 <p>Live numbers, refreshed once a second.</p>
@@ -3091,9 +3092,9 @@ const HELP = [
 <li><b>TX / RX errors</b> are the controller’s error counters (0 is ideal). <b>Bus errors</b> counts error frames seen.</li>
 <li><b>RX overflow</b> (the isolator couldn’t keep up) and <b>TX overflow</b> (the outgoing queue was full) should stay 0. <b>Stale TX dropped</b> rises when the far bus can’t take frames (unplugged, ECU off, overloaded).</li>
 <li><b>CPU load</b> (firmware 2.11.3+): how busy the whole chip was since the page last asked, split into the CAN work (routing, transforms, generated frames, replies to this page), Bluetooth, and the rest (mostly USB). With heavy traffic the true figure is a few percent higher (interrupts that arrive while the chip is idle count as idle). For scale: on the bench, about 78 % load on both buses used about 60 %, with every frame still forwarded within 2 ms. The figure turns red above 80 %: then trim routes, transforms or bus load. Older firmware shows <b>CPU used by routing</b> instead, which counted only part of the work and read about half the real load. <b>Slowest frame</b>: the longest time one frame took to process. <b>Longest loop pause</b> and <b>Longest wait before routing</b>: the worst delay in the last second. With nothing connected they stay well under 1 ms; while this page monitors traffic they can reach ~1.5 ms.</li>
-<li><b>Hardware filter</b> line: whether Bus A’s filter is on, how many IDs it lets through, or why it’s off. Frames it rejects don’t appear in Bus A’s counts.</li>
+<li><b>Hardware filter</b> line: whether the chassis-side (Bus B) filter is on, how many IDs it lets through, or why it’s off. Frames it rejects don’t appear in Bus B’s counts.</li>
 <li><b>Generated frames</b>: rate sent, periods skipped because a source frame was missing (<i>No source</i>), the bytes sent, and the ECU’s own copy if it still sends one. <i>Check</i> compares the constant bits of the ECU copy with the isolator’s: any <i>constant mismatch</i> means the definition differs from the ECU’s.</li>
-<li><b>Bus load</b> (firmware 2.6+): the share of each bus’s capacity in use, from the frames the isolator receives and sends, with the busiest 100 ms as the <i>peak</i>. The chart covers the last 15 minutes while the page is connected. Above about 70 % frames start waiting; above 90 % expect delays and TX overflows. With Bus A’s hardware filter on, rejected frames aren’t counted, so Bus A reads low.</li>
+<li><b>Bus load</b> (firmware 2.6+): the share of each bus’s capacity in use, from the frames the isolator receives and sends, with the busiest 100 ms as the <i>peak</i>. The chart covers the last 15 minutes while the page is connected. Above about 70 % frames start waiting; above 90 % expect delays and TX overflows. With the Bus B hardware filter on, rejected frames aren’t counted, so Bus B reads low.</li>
 <li><b>Event history</b> (firmware 2.6+): every state change (warning, error passive, bus-off, back to normal) and every burst of bus errors, overflows or stale frames since the isolator started, with the time. It is kept on the isolator, so you can drive with the laptop unplugged and read it afterwards, as long as the isolator stayed powered (it is cleared at power-off). Repeats within 2 s are merged into one line with a count.</li>
 </ul>` },
 
@@ -3125,7 +3126,7 @@ const HELP = [
 <tr><td>Forward only if…</td><td>Compares a field’s raw value with a number (=, ≠, &lt;, ≤, &gt;, ≥, has all these bits, has any of these bits). If false the frame is dropped.</td></tr>
 <tr><td>Rolling counter</td><td>Writes a counter that steps for every forwarded frame and wraps at the field size.</td></tr>
 </table>
-<p><b>Other-frame sources</b> have a stale time. If that frame is missing or older, the step either drops the frame, is skipped, or (copy steps) writes 0, which reads as “released” for buttons. The isolator caches the source automatically, and Bus A’s hardware filter lets it through.</p>
+<p><b>Other-frame sources</b> have a stale time. If that frame is missing or older, the step either drops the frame, is skipped, or (copy steps) writes 0, which reads as “released” for buttons. The isolator caches the source automatically, and the Bus B hardware filter lets it through.</p>
 <p><b>Copy step options</b> (firmware 2.7+):</p>
 <ul>
 <li><b>only bits</b> + a hex mask: only those bits of the field are written; the others keep the frame’s own value. For example, field = byte 4, mask <code>0F</code> copies the low four bits.</li>
@@ -3169,18 +3170,18 @@ const HELP = [
   { id: 'settings', group: 'Tabs', title: 'Bus settings tab', html: `
 <ul>
 <li><b>Bit rates</b> for each bus (125k / 250k / 500k / 1M). Take effect after Save + restart.</li>
-<li><b>Connectors:</b> normally Bus A is on CAN0 (Port 1, labelled 1A, white lip) and Bus B on CAN1 (Ports 2–6, labelled 1B–5B, black lips); swap if the harness is the other way round. Only the physical connector changes. Takes effect after Save + restart.</li>
+<li><b>Connectors:</b> normally Bus A (ECU) is on CAN0 (Port 1A, white lip) and Bus B (chassis) on CAN1 (Ports 1B–5B, black lips), as labelled; swap only if the harness is the other way round. Only the physical connector changes. Takes effect after Save + restart.</li>
 <li><b>120 Ω termination</b> (firmware 2.9+; hidden on boards without it): one switch for Port 1 (1A, CAN0) and one for Ports 2–6 (1B–5B, CAN1, one bus). Turn it on only if the board is at a physical end of that bus, which with several branches on ports 2–6 it usually isn’t. Works as soon as you Send, without a restart; Save keeps it. It stays with the connector if you swap the buses. Both are off on factory defaults, and loading a settings file from older firmware sets both off. The terminators open whenever the board is unpowered, restarting or being flashed, and on firmware older than 2.9. The status shows what is commanded: the board can’t measure termination.</li>
 <li><b>This board</b> (firmware 2.10+, while connected): a name to tell boards apart, shown at the top of the page, and the board’s unique hardware ID. “Set name” stores it at once, with no Send or Save; do it with the engine off. An empty name removes it. The name stays with the board: settings files don’t carry it, and a factory reset keeps it.</li>
-<li><b>IDs not in the route table:</b> A → B <i>Drop</i> (whitelist) is what protects the ECU from the chassis bus. B → A <i>Pass</i> keeps every chassis-side device that listens to the ECU working.</li>
-<li><b>Hardware filter on Bus A:</b> the CAN controller rejects chassis-side frames the isolator has no use for, so they cost no CPU. Worked out from the routes automatically. It is off when A → B passes unrouted IDs or when anything needed from Bus A is 29-bit (in this mode the hardware rejects every 29-bit frame), and opens while the sniffer or monitor captures Bus A, and for 30 seconds after. Opening or closing it restarts Bus A’s controller for a moment, which can drop a frame; the 30 seconds keep that to twice in that time, however often the sniffer is started and stopped.</li>
+<li><b>IDs not in the route table:</b> B → A <i>Drop</i> (whitelist) is what protects the ECU from the chassis bus. A → B <i>Pass</i> keeps every chassis-side device that listens to the ECU working.</li>
+<li><b>Hardware filter on Bus B:</b> the CAN controller rejects chassis-side frames the isolator has no use for, so they cost no CPU. Worked out from the routes automatically. It is off when B → A passes unrouted IDs or when anything needed from Bus B is 29-bit (in this mode the hardware rejects every 29-bit frame), and opens while the sniffer or monitor captures Bus B, and for 30 seconds after. Opening or closing it restarts Bus B’s controller for a moment, which can drop a frame; the 30 seconds keep that to twice in that time, however often the sniffer is started and stopped.</li>
 <li><b>TX max age:</b> a frame that can’t be sent within this time is discarded instead of sent late. Keep it a little above your slowest important period.</li>
 </ul>` },
 
   { id: 'sniffer', group: 'Tabs', title: 'ID sniffer tab', html: `
 <p>Lists every ID received on each bus (up to 200 per bus), how often it arrives, its latest data, and what the route table <i>in this page</i> would do with it (including unsent edits). Grey rows haven’t been seen for 3 seconds.</p>
 <ul><li><b>+ route</b> adds a route row for that ID in the matching direction.</li><li><b>monitor</b> opens it in the frame monitor and bit analyzer.</li></ul>
-<p>The sniffer only runs while this tab is open (it stops by itself 5 seconds after the page stops asking), and Bus A’s hardware filter opens while it runs so you see everything.</p>
+<p>The sniffer only runs while this tab is open (it stops by itself 5 seconds after the page stops asking), and the Bus B hardware filter opens while it runs so you see everything.</p>
 <h4>What changed? (firmware 2.6+)</h4>
 <p>Finds the bits behind a button, switch or lever, even on a busy bus, because the isolator itself notes every bit that flips in every frame (nothing is missed between updates).</p>
 <ol>
@@ -3220,7 +3221,7 @@ const HELP = [
 <h4>Replay (firmware 2.6+)</h4>
 <p>Load a log file (candump <code>-l</code> logs, CSV from this tool or SavvyCAN, Vector <code>.asc</code>), or use the last recording. Each channel in the file is replayed one of these ways:</p>
 <ul>
-<li><b>Feed in as received on Bus A / B:</b> each frame goes through the isolator exactly as if it had arrived on that bus: routes, rate limits, transforms, generated-frame sources. Use it on the bench: replay a drive recorded on Bus A into the isolator with only the ECU (or a dash) connected, and check what comes out with the monitor (A TX / B TX). These frames are counted as received on Status but not in the bus load.</li>
+<li><b>Feed in as received on Bus A / B:</b> each frame goes through the isolator exactly as if it had arrived on that bus: routes, rate limits, transforms, generated-frame sources. Use it on the bench: replay a drive recorded on the chassis side (Bus B) into the isolator with only the ECU (or a dash) connected, and check what comes out with the monitor (A TX / B TX). These frames are counted as received on Status but not in the bus load.</li>
 <li><b>Send on Bus A / B:</b> puts the frames straight onto the bus, bypassing the route table, like test frames.</li>
 <li><b>Skip</b> leaves that channel out.</li>
 </ul>
@@ -3241,7 +3242,7 @@ const HELP = [
 <li><b>Browse</b> searches IDs, message names and signal names.</li>
 </ul>
 <h4>Export a DBC of what the isolator sends</h4>
-<p>Writes a <code>.dbc</code> file of the frames the isolator puts on one bus (choose Bus B for the ECU side): routed frames, after any ID change, and generated frames, with the signals inside them. Load it into your ECU software to set up its receive messages instead of typing bit positions by hand.</p>
+<p>Writes a <code>.dbc</code> file of the frames the isolator puts on one bus (choose Bus A for the ECU side): routed frames, after any ID change, and generated frames, with the signals inside them. Load it into your ECU software to set up its receive messages instead of typing bit positions by hand.</p>
 <ul>
 <li>Signals come from your loaded DBC files (for the bus each frame comes from) and your saved analyzer signals.</li>
 <li>They follow the frames through transforms: bytes merged from another frame keep their own signal names in their new place (for example the wheel’s button bits inside the ABS frame), and signals overwritten by a step are left out.</li>
@@ -3251,7 +3252,7 @@ const HELP = [
 </ul>` },
 
   { id: 'bluetooth', group: 'How to', title: 'Monitoring over Bluetooth (firmware 2.11+)', html: `
-<p>Watch the board without a cable. <b>Over Bluetooth the board can only be watched.</b> Changing settings, sending frames, replay and firmware always need USB, and the board itself refuses them over Bluetooth, whatever program asks. (Starting the sniffer, or a monitor on Bus A RX, opens Bus A’s hardware filter, as it does over USB.)</p>
+<p>Watch the board without a cable. <b>Over Bluetooth the board can only be watched.</b> Changing settings, sending frames, replay and firmware always need USB, and the board itself refuses them over Bluetooth, whatever program asks. (Starting the sniffer, or a monitor on B RX, opens the Bus B hardware filter, as it does over USB.)</p>
 <h4>Turn it on</h4>
 <ol><li>Connect by USB, with the engine off: writing flash can pause forwarding for a moment.</li><li>Open <b>Bus settings → Bluetooth monitoring</b>, click <b>Turn Bluetooth on</b>, then <b>Restart now</b>.</li></ol>
 <p><b>Turn Bluetooth off</b> (then a restart) switches the radio off again. The setting stays with the board: settings files don’t carry it and a factory reset keeps it.</p>
@@ -3280,18 +3281,18 @@ const HELP = [
 
   { id: 'recipes', group: 'How to', title: 'How-to recipes', html: `
 <h4>Let a new chassis-side ID through to the ECU</h4>
-<ol><li>ID sniffer → Start; find the ID on Bus A (it shows <i>Default: drop</i>).</li><li>Click <b>+ route</b>. On Routes, add a Note and, if the ECU doesn’t need every frame, a Min ms.</li><li>Send to board, check the sniffer now says <i>Row n: pass</i> and the ECU sees it, then Save.</li></ol>
+<ol><li>ID sniffer → Start; find the ID on Bus B (it shows <i>Default: drop</i>).</li><li>Click <b>+ route</b>. On Routes, add a Note and, if the ECU doesn’t need every frame, a Min ms.</li><li>Send to board, check the sniffer now says <i>Row n: pass</i> and the ECU sees it, then Save.</li></ol>
 <h4>Slow down a chatty frame</h4>
 <p>Set <b>Min ms</b> on its route (e.g. 100 for 10 Hz). The newest data always wins. For mostly-static data use <b>On change</b> with a <b>Heartbeat</b> instead.</p>
 <h4>Find which bit a button sets</h4>
 <ol><li>ID sniffer → <b>What changed?</b> → Record background with nothing touched.</li><li>Start, press the button a few times, Stop. Do two or three tries.</li><li>The bit that appears in every try is the one. Click <b>analyze</b>, name it, Save signal.</li></ol>
 <p>Without firmware 2.6: Sniffer → <b>monitor</b> on the ID, press the button a few times, and look for the bit analyzer cells that light up.</p>
 <h4>Test settings at your desk with a recording from the car</h4>
-<ol><li>In the car: Record &amp; replay → record everything on A RX (and B RX) for a few minutes of driving → Save as candump log.</li><li>At the desk, with only the ECU or the dash connected: load the log, set A RX to <i>Feed in as received on Bus A</i>, Start replay.</li><li>Watch the result with the frame monitor (B TX) or the Graph tab, change routes or transforms, Send, and replay again.</li></ol>
+<ol><li>In the car: Record &amp; replay → record everything on B RX (and A RX) for a few minutes of driving → Save as candump log.</li><li>At the desk, with only the ECU or the dash connected: load the log, set B RX to <i>Feed in as received on Bus B</i>, Start replay.</li><li>Watch the result with the frame monitor (A TX) or the Graph tab, change routes or transforms, Send, and replay again.</li></ol>
 <h4>Make a module accept a frame with a checksum</h4>
 <ol><li>Capture the module’s frames in the monitor and find the counter (the analyzer’s <i>Worth a look</i> spots it) and the byte that changes with everything else.</li><li>Try the presets in a transform’s <b>Checksum / CRC</b> step with <i>Try it</i>, using captured frames, until the result matches the real byte.</li><li>Put the step (after any counter) on the route, or add a checksum field to the generated frame. Send, check the module accepts it, Save.</li></ol>
 <h4>Set up the ECU to receive what the isolator sends</h4>
-<p>DBC files → <b>Export a DBC of what the isolator sends</b> → Bus B → Download, then import it in the ECU software. Load the DBC files for your chassis devices first so their signals are named.</p>
+<p>DBC files → <b>Export a DBC of what the isolator sends</b> → Bus A → Download, then import it in the ECU software. Load the DBC files for your chassis devices first so their signals are named.</p>
 <h4>Find out what went wrong on a drive</h4>
 <p>After the drive, connect (without power-cycling the isolator) and look at Status → <b>Event history</b>: bus state changes and error bursts are listed with the time they happened.</p>
 <h4>Move a frame to another ID, or clear a bit</h4>
@@ -3335,9 +3336,9 @@ const HELP = [
 <h4>The board isn’t in the Bluetooth list, or won’t connect</h4>
 <ul><li>Bluetooth is off until it’s turned on and the board restarted: check <b>Bus settings → Bluetooth monitoring</b> over USB.</li><li>Check the antenna. A loose one makes the board disappear.</li><li>Only one computer can be connected at a time, and USB comes first: disconnect USB in the page and wait a few seconds.</li><li>If the computer asks for a code it doesn’t have, or says pairing failed, it isn’t paired (or was forgotten): remove the board in its Bluetooth settings, then <b>Allow pairing…</b> over USB and pair again.</li></ul>
 <h4>A replay shows Late or Pauses</h4><p>The page couldn’t stream frames fast enough: keep this tab in front (browsers slow down background tabs), close the sniffer and monitor while replaying, or lower the speed.</p>
-<h4>Bus load is high</h4><p>Above about 70 % frames start to queue. Look for chatty IDs in the sniffer and slow them with Min ms on their routes; check that A → B isn’t forwarding unrouted IDs (Bus settings).</p>
+<h4>Bus load is high</h4><p>Above about 70 % frames start to queue. Look for chatty IDs in the sniffer and slow them with Min ms on their routes; check that B → A isn’t forwarding unrouted IDs (Bus settings).</p>
 <h4>An update failed or rolled back</h4><p>The board keeps running its previous firmware. Check the file is the app image (<code>CanIsolatorC6-x.y.z.bin</code>, not a merged/full-flash image), and that the cable stayed connected.</p>
-<h4>The LED is blue while both buses have traffic</h4><p>With Bus A’s hardware filter on, only frames the isolator needs count as Bus A traffic.</p>` },
+<h4>The LED is blue while both buses have traffic</h4><p>With the Bus B hardware filter on, only frames the isolator needs count as Bus B traffic.</p>` },
 
   { id: 'led', group: 'Reference', title: 'Status LED', html: `
 <table class="help-table">
@@ -3369,7 +3370,7 @@ const HELP = [
 <dt>Error passive</dt><dd>The node still works but may not signal errors loudly; usually caused by missing ACKs or wiring faults.</dd>
 <dt>Bus-off</dt><dd>The controller removed itself from the bus after too many errors; the isolator restarts it automatically.</dd>
 <dt>Termination</dt><dd>120 Ω between CAN-H and CAN-L at each physical end of a bus (about 60 Ω measured across a correctly terminated bus with power off).</dd>
-<dt>Whitelist</dt><dd>Only explicitly routed IDs pass; the default for A → B.</dd>
+<dt>Whitelist</dt><dd>Only explicitly routed IDs pass; the default for B → A (chassis → ECU).</dd>
 <dt>Rolling counter</dt><dd>A field that steps every frame so receivers can detect missing or repeated frames.</dd>
 <dt>Motorola / Intel</dt><dd>Big-endian / little-endian bit ordering of a signal; see <i>Bit numbering</i>.</dd>
 <dt>Hardware filter</dt><dd>The CAN controller’s acceptance filter: frames it rejects never reach the CPU.</dd>
@@ -3538,7 +3539,7 @@ function ckEditor(s, onChange, onFull) {
 // DBC export: what the isolator sends on a bus, with signals mapped through
 // routes, transforms and generated frames
 // ===========================================================================
-const dbcExport = { bus: 1, useDbc: 1, useSaved: 1 };
+const dbcExport = { bus: 0, useDbc: 1, useSaved: 1 };
 
 const dbcIdent = (s) => { let t = String(s || '').replace(/[^A-Za-z0-9_]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, ''); if (!t || /^\d/.test(t)) t = 'S_' + t; return t.slice(0, 64); };
 // Every signal known for (bus, id, ext): from enabled DBC files and saved analyzer signals.
@@ -3691,7 +3692,7 @@ function dbcExportText(m, bus) {
     L.push('');
     cm.push(`CM_ BO_ ${rawId} "${q(msg.comment)}";`);
   }
-  return [...L, `CM_ "Frames the CANisolator sends on Bus ${bus ? 'B (standalone ECU side)' : 'A (chassis side)'}. Exported ${new Date().toISOString().slice(0, 10)}.";`, ...cm, ...val, ''].join('\n');
+  return [...L, `CM_ "Frames the CANisolator sends on Bus ${bus ? 'B (chassis side)' : 'A (standalone ECU side)'}. Exported ${new Date().toISOString().slice(0, 10)}.";`, ...cm, ...val, ''].join('\n');
 }
 
 function dbcExportPanel() {
@@ -3706,7 +3707,7 @@ function dbcExportPanel() {
       'Signals come from your DBC files and saved analyzer signals, and follow the frames through transforms: bytes merged from another frame (such as steering wheel buttons) show up with their own names in their new place, rescaled copies get their new scaling, and counters and checksums are listed. Load it into your ECU software to set up its receive messages. It describes the settings in this page, including unsent edits.'),
     h('div', { class: 'toolbar' },
       h('label', {}, 'Frames sent on ', h('select', { onchange: (e) => { dbcExport.bus = +e.target.value; renderTab(false); } },
-        h('option', { value: 1, selected: dbcExport.bus === 1 }, 'Bus B (to the ECU)'), h('option', { value: 0, selected: dbcExport.bus === 0 }, 'Bus A (to the chassis)'))),
+        h('option', { value: 0, selected: dbcExport.bus === 0 }, 'Bus A (to the ECU)'), h('option', { value: 1, selected: dbcExport.bus === 1 }, 'Bus B (to the chassis)'))),
       chk('useDbc', 'signals from DBC files'), chk('useSaved', 'saved analyzer signals')),
     h('div', { class: 'toolbar', style: 'margin:0' },
       h('button', { class: 'primary', disabled: !msgs.length, onclick: () => downloadText(dbcExportText(m, dbcExport.bus), `isolator-bus${dbcExport.bus ? 'B' : 'A'}-${stamp().slice(0, 10)}.dbc`) }, 'Download .dbc'),
@@ -3884,7 +3885,7 @@ function loadPanel() {
   const peak = [0, 1].map(i => hist.slice(-60).reduce((m, p) => Math.max(m, p.pk[i]), 0));
   return h('div', { class: 'panel' },
     h('h2', {}, 'Bus load'),
-    h('p', { class: 'hint' }, 'Share of each bus’s capacity in use, worked out from the frames the isolator receives and sends (approximate). Peak is the busiest 100 ms. Frames rejected by Bus A’s hardware filter aren’t counted, so Bus A reads low while the filter is on. Kept in this page while it is connected.'),
+    h('p', { class: 'hint' }, 'Share of each bus’s capacity in use, worked out from the frames the isolator receives and sends (approximate). Peak is the busiest 100 ms. Frames rejected by the Bus B hardware filter aren’t counted, so Bus B reads low while the filter is on. Kept in this page while it is connected.'),
     h('div', { class: 'kv' },
       [0, 1].map(i => [kv(`Bus ${i ? 'B' : 'A'} now`, now ? now.v[i].toFixed(1) + ' %' : '–'), kv(`Bus ${i ? 'B' : 'A'} peak, last minute`, now ? peak[i].toFixed(1) + ' %' : '–', true, peak[i] > 80)])),
     hist.length > 1 ? tsChart({ series, width: 1300, height: 190, yMin: 0, yMinCap: 10, label: 'Bus load over time',
@@ -4523,10 +4524,10 @@ const yn = (v) => v ? 'on' : 'off';
 const SETTING_DIFFS = [
   ['Bus A bit rate', m => m.baud[0], v => v / 1000 + ' kbit/s'], ['Bus B bit rate', m => m.baud[1], v => v / 1000 + ' kbit/s'],
   ['Connectors swapped', m => m.swap, v => v ? 'yes' : 'no'],
-  ['Unrouted A → B', m => m.def[0], v => v ? 'pass' : 'drop'], ['Unrouted B → A', m => m.def[1], v => v ? 'pass' : 'drop'],
+  ['Unrouted A → B (ECU → chassis)', m => m.def[0], v => v ? 'pass' : 'drop'], ['Unrouted B → A (chassis → ECU)', m => m.def[1], v => v ? 'pass' : 'drop'],
   ['TX max age', m => m.txMaxAge, v => v + ' ms'], ['Button timeout', m => m.btnStale, v => v + ' ms'],
   ['Buttons frame ID', m => m.btnId * 2 + m.btnExt, (v) => fmtId(v >> 1, v & 1) + (v & 1 ? ' (29-bit)' : '')],
-  ['Bus A hardware filter', m => m.hwFilterA ?? 1, yn],
+  ['Bus B (chassis) hardware filter', m => m.hwFilterA ?? 1, yn],
   ...[0, 1].map(ch => [`${TERM_NAME[ch]} 120 Ω termination`, m => (state.hello && !hasTerm() ? 0 : m.term?.[ch] ? 1 : 0), yn]),
 ];
 
@@ -4647,12 +4648,16 @@ async function reviewForSend(always) {
 // ===========================================================================
 function exportFile() {
   closeMenu();
-  const data = { format: 'CanIsolatorC6-settings', version: 1, saved: new Date().toISOString(), firmware: state.hello ? state.hello.ver : null, settings: state.edit, signals: sigStore };
+  const data = { format: 'CanIsolatorC6-settings', version: 2, saved: new Date().toISOString(), firmware: state.hello ? state.hello.ver : null, settings: state.edit, signals: sigStore };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = h('a', { href: URL.createObjectURL(blob), download: `isolator-settings-${new Date().toISOString().slice(0, 10)}.json` });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+
+// Settings files from firmware before 2.12.0: the bus names changed, but each bus index is
+// still the same connector, so only swap is turned off (the ECU is alone on Port 1A).
+function upgradeBusNames(s) { s.swap = 0; }
 
 async function importFile(file) {
   try {
@@ -4671,6 +4676,7 @@ async function importFile(file) {
       if (typeof s.gen === 'number') s.gens.forEach((g, i) => { if (i < 8) g.on = (s.gen >> i) & 1; });
       delete s.gen;
     }
+    if (!(data.version >= 2)) upgradeBusNames(s);   // before 2.12.0 Bus A was the chassis side
     state.edit = JSON.parse(JSON.stringify(s));
     if (data.signals && typeof data.signals === 'object') { Object.assign(sigStore, data.signals); saveSigStore(); }
     state.editDirty = true;
