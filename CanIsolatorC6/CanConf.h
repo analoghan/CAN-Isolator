@@ -10,6 +10,9 @@
 // Requests and responses are ISO-TP (ISO 15765-2) messages; the first byte is
 // the service: 'C' command line -> 'R' + its output, 'I' -> 'I' + info JSON,
 // 'E' + text: refused. These frames are never routed, cached or monitored.
+// Monitoring over CAN (2.14.0): the tool's live views poll 'stat', 'mon' and
+// 'sniff' through 'C' like over USB; each reply goes out at the app's gap
+// (1 ms: about 7 KB/s; the frame monitor keeps up with about 100 frames a second).
 //
 // Wake-up: the chassis-side hardware filter can only pass 11-bit frames (its
 // 11-bit layout rejects every 29-bit frame), so it always passes one 11-bit
@@ -31,7 +34,7 @@ static const uint32_t CC_SESSION_MS = 60000;      // filter open this long after
 static const uint8_t  CC_WAKE_DATA[8] = { 0xD1, CC_PROTO, 'W', 'A', 'K', 'E', 0, 0 };
 
 static bool     ccOn = true;                      // board settings (key "ccon", "ccpfx", "ccnode")
-static uint16_t ccPrefix = CC_DEF_PREFIX;         // 13 bits
+// ccPrefix (13 bits, default CC_DEF_PREFIX) is declared with the frame monitor in CanIsolatorC6.ino.
 static uint16_t ccNode = 0, ccNodeAuto = 0;       // 12 bits
 static uint16_t ccWake = CC_DEF_WAKE;             // 11-bit wake-up ID (key "ccwake")
 static uint32_t ccSessionMs = 0;                  // last frame from the app (0 = no session yet)
@@ -173,7 +176,7 @@ static void ccFlowControl(uint8_t st = CC_STMIN) {
 }
 
 static bool ccAllowed(const char *cmd) {
-  static const char *const NO[] = { "mon", "sniff", "rp", "rpa", "ota", "blepair" };
+  static const char *const NO[] = { "rp", "rpa", "ota", "blepair" };
   for (const char *n : NO) if (!strcmp(cmd, n)) return false;
   return true;
 }

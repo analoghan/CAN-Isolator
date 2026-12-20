@@ -151,7 +151,7 @@
 #include "mbedtls/base64.h"
 #include "psa/crypto.h"
 
-#define FW_VERSION_STR "2.13.0"
+#define FW_VERSION_STR "2.14.0"
 static const char    *FW_NAME       = "CanIsolatorC6";
 static const char    *FW_VERSION    = FW_VERSION_STR;
 // Marker the config tool looks for in a .bin before updating, so it can show
@@ -815,6 +815,10 @@ static uint32_t  monPollMs;
 static MonRec    monRing[MON_RING];
 static uint16_t  monHead = 0, monTail = 0;
 static uint32_t  monLost = 0;
+// CAN configuration prefix (CanConf.h), here so the TX monitor can leave out
+// the configuration protocol's own frames: monitoring over CAN would otherwise
+// capture its own replies.
+static uint16_t  ccPrefix = 0x1FFA;
 
 static void monRecord(uint8_t whereBit, const CAN_message_t &m, uint32_t t100us) {
   for (uint8_t i = 0; i < monN; i++) {
@@ -864,7 +868,7 @@ static HOT void drainTx(uint8_t bus) {
       txBusy[bus] = false;         // bus-off or queue full: retry on a later pass
       return;
     }
-    if (monOn) monRecord(4 << bus, *m, (uint32_t)(esp_timer_get_time() / 100));
+    if (monOn && !(m->flags.extended && (m->id >> 16) == ccPrefix)) monRecord(4 << bus, *m, (uint32_t)(esp_timer_get_time() / 100));
     { uint32_t w = (uint16_t)(now16 - m->timestamp); if (w > diagTxWaitMs) diagTxWaitMs = w; }
     stats[bus].bits += frameBits(*m);
     txRing[bus].drop();
@@ -2165,7 +2169,7 @@ static void sendHello() {
       bleOn, bleWant, bleWant != bleRun, bleAdvName, bleAdvErr, hostIsBle, bleBonds);
   lbf(",\"name\":\"%s\",\"nameLen\":%u,\"mac\":\"%s\"", boardName, BOARD_NAME_LEN - 1, boardMac);
   canBreath();
-  lbf(",\"reset\":\"%s\",\"canOk\":[%u,%u],\"features\":[\"mon\",\"txp\",\"gen2\",\"ota\",\"xf\",\"rp\",\"ev\",\"load\",\"chg\",\"getsaved\",\"xf2\",\"ck\",\"name\",\"ble\",\"ble2\",\"led\",\"cancfg\",\"ecuA\"],\"monFilters\":%u,\"txpSlots\":%u,\"rpRing\":%u}",
+  lbf(",\"reset\":\"%s\",\"canOk\":[%u,%u],\"features\":[\"mon\",\"txp\",\"gen2\",\"ota\",\"xf\",\"rp\",\"ev\",\"load\",\"chg\",\"getsaved\",\"xf2\",\"ck\",\"name\",\"ble\",\"ble2\",\"led\",\"cancfg\",\"ecuA\",\"canmon\"],\"monFilters\":%u,\"txpSlots\":%u,\"rpRing\":%u}",
       resetReasonName(), canOk[0], canOk[1], MON_MAX_FILTERS, TXP_SLOTS, RP_RING);
   lbSend();
 }
