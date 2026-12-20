@@ -65,6 +65,9 @@
 // the restart the new firmware must run for FW_CONFIRM_MS with both CAN
 // controllers up before it confirms itself; a crash or watchdog reset before
 // that and the bootloader goes back to the previous firmware.
+// Updates over CAN (2.13+, AstoCAN Config app, CanConf.h) add a SHA-256 and
+// firmware-tag check, and the new firmware waits up to 120 s for the app's
+// confirm over CAN instead of confirming itself.
 //
 // Route transforms: "Merge wheel buttons" is built in (code); custom
 // transforms (2.5+) are data: lists of steps (set ID / length / field, copy a
@@ -146,8 +149,9 @@
 #include "driver/gpio.h"
 #include "nvs_flash.h"
 #include "mbedtls/base64.h"
+#include "psa/crypto.h"
 
-#define FW_VERSION_STR "2.12.0"
+#define FW_VERSION_STR "2.13.0"
 static const char    *FW_NAME       = "CanIsolatorC6";
 static const char    *FW_VERSION    = FW_VERSION_STR;
 // Marker the config tool looks for in a .bin before updating, so it can show
@@ -773,6 +777,8 @@ static const esp_partition_t *otaPart = nullptr;
 static bool     otaActive = false, otaReady = false;
 static uint32_t otaSize = 0, otaWritten = 0, otaCrc = 0, otaLastMs = 0;
 static bool     fwPendingVerify = false;           // running a just-updated image, not confirmed yet
+static bool     otaByCan = false;                  // the update in progress came over CAN (CanConf.h)
+static bool     ccProbation = false;               // updated over CAN: waits for the app's confirm (CanConf.h)
 static uint8_t  otaBuf[600];
 
 
@@ -2497,6 +2503,7 @@ static void sendMon() {
 //   ota data <offset> <crc32 hex> <b64>  -> ok {"at"}          up to 512 bytes per line, in order
 //   ota end <crc32 hex of the whole>     -> ok / err           verify the image, make it the boot slot
 //   ota abort                            -> ok
+// (Over CAN the same steps run in 4 KB blocks with SHA-256 and a tag check: CanConf.h.)
 // The isolator keeps routing throughout (flash writes pause the CAN
 // interrupts briefly). Nothing changes until 'ota end' has verified the
 // whole image; 'reboot' then starts it. No data for 10 s aborts.
@@ -2506,6 +2513,7 @@ static void otaAbort() {
 }
 
 static void cmdOta(char *p) {
+  if (otaActive && otaByCan) { replyErr("ota", "an update over CAN is in progress"); return; }
   p = skipSpaces(p);
   char *sub = p;
   while (*p && *p != ' ') p++;
@@ -2519,7 +2527,7 @@ static void cmdOta(char *p) {
     if (!otaPart) { replyErr("ota", "no update slot (partition table without ota_1)"); return; }
     if (size > otaPart->size) { replyErr("ota", "image larger than the update slot"); return; }
     if (esp_ota_begin(otaPart, OTA_WITH_SEQUENTIAL_WRITES, &otaHandle) != ESP_OK) { replyErr("ota", "could not start the update"); return; }
-    otaActive = true; otaSize = size; otaWritten = 0; otaCrc = 0; otaLastMs = millis();
+    otaActive = true; otaByCan = false; otaSize = size; otaWritten = 0; otaCrc = 0; otaLastMs = millis();
     lbStart(); lbf("{\"t\":\"ok\",\"re\":\"ota\",\"part\":\"%s\",\"max\":%lu}", otaPart->label, (unsigned long)otaPart->size); lbSend();
   } else if (!strcmp(sub, "data")) {
     uint32_t off;
@@ -2565,7 +2573,7 @@ static void cmdOta(char *p) {
 // Called every loop pass: idle abort, and confirming a freshly updated image.
 static void otaService(uint32_t now) {
   if (otaActive && millis() - otaLastMs > OTA_IDLE_ABORT_MS) otaAbort();   // not 'now': otaLastMs may be newer
-  if (fwPendingVerify && now >= FW_CONFIRM_MS && canOk[0] && canOk[1]) {
+  if (fwPendingVerify && !ccProbation && now >= FW_CONFIRM_MS && canOk[0] && canOk[1]) {   // updated over CAN: the app confirms
     esp_ota_mark_app_valid_cancel_rollback();
     fwPendingVerify = false;
   }

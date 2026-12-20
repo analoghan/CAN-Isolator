@@ -16,6 +16,7 @@
 // ID, default 0x7FE. The app sends D1 01 57 41 4B 45 00 00 ("WAKE") there
 // first; the filter then stays open until CC_SESSION_MS after the app's last
 // frame. A 0x7FE frame with any other data is routed like any other frame.
+// 'U' firmware update (binary, below) -> 'U' + JSON.
 // Runs in the CAN task (canLoopOnce), like the USB and Bluetooth commands.
 // Included from CanIsolatorC6.ino after the command handler.
 
@@ -35,6 +36,8 @@ static uint16_t ccNode = 0, ccNodeAuto = 0;       // 12 bits
 static uint16_t ccWake = CC_DEF_WAKE;             // 11-bit wake-up ID (key "ccwake")
 static uint32_t ccSessionMs = 0;                  // last frame from the app (0 = no session yet)
 static uint32_t ccWakes = 0;
+static const uint32_t CC_PROBATION_MS = 120000;   // after an update over CAN: no confirm by then = restart = rollback
+static uint32_t ccRestartAt = 0;                  // 'U a': restart once the reply is out
 static uint8_t  ccMac[6];
 static uint32_t ccReq = 0, ccResp = 0, ccErr = 0; // messages in, responses out, problems
 static uint32_t lastCanMs = 0;                    // last request from the app
@@ -54,7 +57,11 @@ static void ccLoad() {
   if (nd <= 0xFFF) ccNode = nd;
   const uint32_t wk = p.getULong("ccwake", CC_DEF_WAKE);
   if (wk <= 0x7FF) ccWake = wk;
+  const bool prob = p.getULong("ccprob", 0) != 0;
   p.end();
+  // Started by 'U a': the new firmware runs on trial until the app confirms it.
+  if (prob && fwPendingVerify) ccProbation = true;
+  else if (prob) putBoardULong("ccprob", 0);
 }
 
 // The chassis-side hardware filter passes the wake-up ID while this is on.
@@ -83,7 +90,7 @@ static uint32_t ccTxLen = 0, ccTxPos = 0;
 static uint8_t  ccTxSeq = 0, ccTxBs = 0, ccTxBsLeft = 0;
 static uint32_t ccTxGapUs = 1000, ccTxNextUs = 0, ccTxWaitSince = 0;
 static bool     ccTxBusy = false, ccTxWaitFc = false;
-static char     ccSmall[160];                    // short responses (info, errors)
+static char     ccSmall[240];                    // short responses (info, errors)
 
 static bool ccFrame(uint32_t id, const uint8_t *d, uint8_t n) {
   CAN_message_t m;
@@ -159,8 +166,9 @@ static uint32_t ccRxLen = 0, ccRxPos = 0, ccRxMs = 0;
 static uint8_t  ccRxSeq = 0;
 static bool     ccRxBusy = false;
 
-static void ccFlowControl() {
-  const uint8_t d[3] = { 0x30, 0, CC_STMIN };     // continue, no block limit, gap
+static const uint8_t CC_STMIN_UPDATE = 0xF5;      // 0.5 ms between frames for firmware blocks
+static void ccFlowControl(uint8_t st = CC_STMIN) {
+  const uint8_t d[3] = { 0x30, 0, st };           // continue, no block limit, gap
   ccFrame(ccId(3), d, 3);
 }
 
@@ -171,15 +179,130 @@ static bool ccAllowed(const char *cmd) {
 }
 
 static void ccInfo() {
-  static const esp_partition_t *run = esp_ota_get_running_partition();
   static const esp_partition_t *nxt = esp_ota_get_next_update_partition(nullptr);
   static const esp_partition_t *last = esp_ota_get_last_invalid_partition();
   int n = snprintf(ccSmall, sizeof(ccSmall),
       "I{\"type\":\"CANisolator\",\"hw\":\"%s\",\"name\":\"%s\",\"fw\":\"%s\",\"proto\":%u,\"node\":%u,"
-      "\"slot\":\"%s\",\"slotMax\":%lu,\"pendingConfirm\":%u,\"rolledBack\":%u}",
-      boardMac, boardName, FW_VERSION, CC_PROTO, ccNode, run ? run->label : "?",
-      nxt ? (unsigned long)nxt->size : 0UL, fwPendingVerify, last != nullptr);
+      "\"slot\":\"%s\",\"slotMax\":%lu,\"pendingConfirm\":%u,\"probation\":%lu,\"rolledBack\":%u}",
+      boardMac, boardName, FW_VERSION, CC_PROTO, ccNode, esp_ota_get_running_partition()->label,
+      nxt ? (unsigned long)nxt->size : 0UL, fwPendingVerify,
+      ccProbation && millis() < CC_PROBATION_MS ? (unsigned long)((CC_PROBATION_MS - millis()) / 1000) : 0UL, last != nullptr);
   if (n > 0) ccSend(ccSmall, (uint32_t)n < sizeof(ccSmall) ? (uint32_t)n : sizeof(ccSmall) - 1);
+}
+
+// ---- firmware update ('U') --------------------------------------------------
+// Requests (binary, big-endian):
+//   U b <size:4> <sha256:32>          begin: writes the other app slot
+//   U d <offset:4> <crc32:4> <data>   one block (up to 4096 bytes), in order
+//   U e                               end: size, SHA-256, firmware tag, image check; becomes the boot slot
+//   U a                               activate: restart into it, on trial (ccProbation)
+//   U c                               confirm: the new firmware stays
+//   U x                               abort
+// Responses: 'U' + JSON, or 'E' + text. Routing continues throughout (flash
+// writes pause it briefly). After 'U a' the new firmware must be confirmed
+// over CAN within CC_PROBATION_MS (and both CAN controllers must be up), or
+// it restarts and the bootloader goes back to the previous firmware.
+static psa_hash_operation_t ccSha = PSA_HASH_OPERATION_INIT;
+static uint8_t  ccShaWant[32];
+static uint8_t  ccTagPos = 0, ccVerLen = 0;      // firmware tag search (streamed)
+static bool     ccTagFound = false;
+static char     ccVer[16];
+static const char CC_TAG_PREFIX[] = "CANISO-FW:CanIsolatorC6:";
+
+static inline uint32_t ccBe32(const char *p) {
+  const uint8_t *u = (const uint8_t *)p;
+  return ((uint32_t)u[0] << 24) | ((uint32_t)u[1] << 16) | ((uint32_t)u[2] << 8) | u[3];
+}
+
+static void ccTagScan(const uint8_t *d, size_t n) {
+  const uint8_t L = sizeof(CC_TAG_PREFIX) - 1;
+  for (size_t i = 0; i < n && !ccTagFound; i++) {
+    const char ch = (char)d[i];
+    if (ccTagPos < L) {
+      if (ch == CC_TAG_PREFIX[ccTagPos]) ccTagPos++;
+      else ccTagPos = (ch == CC_TAG_PREFIX[0]) ? 1 : 0;
+    } else if (ch == ':' && ccVerLen) { ccVer[ccVerLen] = 0; ccTagFound = true; }
+    else if (ccVerLen < sizeof(ccVer) - 1 && ((ch >= '0' && ch <= '9') || ch == '.' || ch == '-' || (ch >= 'a' && ch <= 'z'))) ccVer[ccVerLen++] = ch;
+    else { ccTagPos = (ch == CC_TAG_PREFIX[0]) ? 1 : 0; ccVerLen = 0; }
+  }
+}
+
+static void ccUpdateAbort() {
+  if (otaActive && otaByCan) { otaAbort(); psa_hash_abort(&ccSha); }
+  otaByCan = false;
+}
+
+static void ccUpdate() {
+  if (ccRxLen < 2) { ccSendText('E', "bad update request"); return; }
+  const char op = ccRx[1];
+  char *r = ccSmall;
+  const size_t rn = sizeof(ccSmall);
+  if (op == 'b') {
+    if (ccRxLen != 2 + 4 + 32) { ccSendText('E', "bad begin"); return; }
+    if (otaActive && !otaByCan) { ccSendText('E', "an update over USB is in progress"); return; }
+    if (ccProbation) { ccSendText('E', "the new firmware is waiting for its confirm"); return; }
+    const uint32_t size = ccBe32(ccRx + 2);
+    ccUpdateAbort();
+    otaReady = false;
+    otaPart = esp_ota_get_next_update_partition(nullptr);
+    if (!otaPart) { ccSendText('E', "no update slot"); return; }
+    if (size < 1024 || size > otaPart->size) { ccSendText('E', "image size doesn't fit the update slot"); return; }
+    psa_crypto_init();
+    ccSha = psa_hash_operation_init();
+    if (psa_hash_setup(&ccSha, PSA_ALG_SHA_256) != PSA_SUCCESS) { ccSendText('E', "SHA-256 unavailable"); return; }
+    if (esp_ota_begin(otaPart, OTA_WITH_SEQUENTIAL_WRITES, &otaHandle) != ESP_OK) { psa_hash_abort(&ccSha); ccSendText('E', "could not start the update"); return; }
+    memcpy(ccShaWant, ccRx + 6, 32);
+    otaActive = true; otaByCan = true; otaSize = size; otaWritten = 0; otaCrc = 0; otaLastMs = millis();
+    ccTagPos = 0; ccVerLen = 0; ccTagFound = false;
+    snprintf(r, rn, "U{\"ok\":1,\"slot\":\"%s\",\"max\":%lu,\"block\":4096}", otaPart->label, (unsigned long)otaPart->size);
+    ccSend(r, strlen(r));
+  } else if (op == 'd') {
+    if (!otaActive || !otaByCan) { ccSendText('E', "no update in progress"); return; }
+    if (ccRxLen < 2 + 8 + 1) { ccSendText('E', "bad block"); return; }
+    const uint32_t off = ccBe32(ccRx + 2), crc = ccBe32(ccRx + 6);
+    const uint8_t *d = (const uint8_t *)ccRx + 10;
+    const uint32_t n = ccRxLen - 10;
+    if (off != otaWritten) { snprintf(r, rn, "U{\"ok\":0,\"at\":%lu,\"msg\":\"wrong offset\"}", (unsigned long)otaWritten); ccSend(r, strlen(r)); return; }
+    if (esp_rom_crc32_le(0, d, n) != crc) { snprintf(r, rn, "U{\"ok\":0,\"at\":%lu,\"msg\":\"block checksum mismatch\"}", (unsigned long)otaWritten); ccSend(r, strlen(r)); return; }
+    if (otaWritten + n > otaSize) { ccUpdateAbort(); ccSendText('E', "more data than announced"); return; }
+    const esp_err_t we = esp_ota_write(otaHandle, d, n);
+    if (we != ESP_OK) { ccUpdateAbort(); ccSendText('E', we == ESP_ERR_OTA_VALIDATE_FAILED ? "not a valid ESP32-C6 firmware image" : "flash write failed"); return; }
+    psa_hash_update(&ccSha, d, n);
+    ccTagScan(d, n);
+    otaWritten += n; otaLastMs = millis();
+    snprintf(r, rn, "U{\"ok\":1,\"at\":%lu}", (unsigned long)otaWritten);
+    ccSend(r, strlen(r));
+  } else if (op == 'e') {
+    if (!otaActive || !otaByCan) { ccSendText('E', "no update in progress"); return; }
+    if (otaWritten != otaSize) { ccUpdateAbort(); ccSendText('E', "image incomplete"); return; }
+    uint8_t got[32]; size_t gl = 0;
+    const bool shaOk = psa_hash_finish(&ccSha, got, sizeof(got), &gl) == PSA_SUCCESS && gl == 32 && !memcmp(got, ccShaWant, 32);
+    if (!shaOk) { ccUpdateAbort(); ccSendText('E', "SHA-256 mismatch: the image arrived damaged"); return; }
+    if (!ccTagFound) { ccUpdateAbort(); ccSendText('E', "not CANisolator firmware (no CANISO-FW:CanIsolatorC6 tag)"); return; }
+    otaActive = false;
+    const esp_err_t e = esp_ota_end(otaHandle);   // image format, chip, its own checksum
+    if (e != ESP_OK) { otaByCan = false; ccSendText('E', e == ESP_ERR_OTA_VALIDATE_FAILED ? "not a valid ESP32-C6 firmware image" : "could not finish the update"); return; }
+    if (esp_ota_set_boot_partition(otaPart) != ESP_OK) { otaByCan = false; ccSendText('E', "could not select the new firmware"); return; }
+    otaReady = true;
+    snprintf(r, rn, "U{\"ok\":1,\"ready\":1,\"version\":\"%s\"}", ccVer);
+    ccSend(r, strlen(r));
+  } else if (op == 'a') {
+    if (!otaReady || !otaByCan) { ccSendText('E', "no verified update to start"); return; }
+    if (!putBoardULong("ccprob", 1)) { ccSendText('E', "flash write failed"); return; }
+    ccRestartAt = millis() + 300;
+    snprintf(r, rn, "U{\"ok\":1,\"restarting\":1,\"trialSeconds\":%lu}", (unsigned long)(CC_PROBATION_MS / 1000));
+    ccSend(r, strlen(r));
+  } else if (op == 'c') {
+    const bool was = ccProbation || fwPendingVerify;
+    if (fwPendingVerify) esp_ota_mark_app_valid_cancel_rollback();
+    fwPendingVerify = false;
+    if (ccProbation) { ccProbation = false; putBoardULong("ccprob", 0); }
+    snprintf(r, rn, "U{\"ok\":1,\"confirmed\":%u,\"fw\":\"%s\"}", was, FW_VERSION);
+    ccSend(r, strlen(r));
+  } else if (op == 'x') {
+    ccUpdateAbort();
+    ccSendText('U', "{\"ok\":1}");
+  } else ccSendText('E', "unknown update step");
 }
 
 static void ccDispatch() {
@@ -188,10 +311,12 @@ static void ccDispatch() {
   if (ccRxLen == 0) return;
   const char svc = ccRx[0];
   if (svc == 'I') { ccInfo(); return; }
-  if (svc != 'C') { ccErr++; ccSendText('E', "unknown service"); return; }
+  if (svc != 'C' && svc != 'U') { ccErr++; ccSendText('E', "unknown service"); return; }
   if (ccTxBusy) { ccErr++; ccSendText('E', "busy: previous response still being sent"); return; }
   if (lastUsbMs && millis() - lastUsbMs < 3000) { ccSendText('E', "the board is in use over USB"); return; }
-  if (otaActive || rpOn) { ccSendText('E', "the board is busy with USB"); return; }
+  if (svc == 'U') { if (rpOn) ccSendText('E', "the board is busy with USB"); else ccUpdate(); return; }
+  if (otaActive) { ccSendText('E', otaByCan ? "a firmware update is in progress" : "the board is busy with USB"); return; }
+  if (rpOn) { ccSendText('E', "the board is busy with USB"); return; }
   // The command line: no line breaks, at most what USB accepts.
   uint32_t n = ccRxLen - 1;
   if (n >= sizeof(inLine)) { ccSendText('E', "line too long"); return; }
@@ -244,7 +369,7 @@ static void ccOnFrame(const CAN_message_t &m, uint32_t now) {
     }
     memcpy(ccRx, d + k, 8 - k);
     ccRxLen = len; ccRxPos = 8 - k; ccRxSeq = 1; ccRxBusy = true; ccRxMs = now;
-    ccFlowControl();
+    ccFlowControl(ccRx[0] == 'U' ? CC_STMIN_UPDATE : CC_STMIN);
   } else if (pci == 2) {                          // consecutive frame
     if (!ccRxBusy) return;
     if ((d[0] & 0x0F) != (ccRxSeq & 0x0F)) { ccRxBusy = false; ccErr++; return; }
@@ -261,6 +386,9 @@ static void ccOnFrame(const CAN_message_t &m, uint32_t now) {
 
 // Every loop pass.
 static void ccService(uint32_t now) {
+  if (ccRestartAt && (int32_t)(millis() - ccRestartAt) >= 0) esp_restart();    // 'U a'
+  if (ccProbation && now >= CC_PROBATION_MS) esp_restart();   // not confirmed: the bootloader rolls back
+  if (otaByCan && !otaActive && !otaReady) otaByCan = false;  // idle abort (otaService)
   if (!ccOn) return;
   if (ccHereDue && (int32_t)(now - ccHereDueMs) >= 0) {
     ccHereDue = false;
