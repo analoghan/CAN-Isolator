@@ -268,7 +268,7 @@ Writes a `.dbc` file of the frames the isolator puts on one bus (choose Bus A fo
 
 ## Configuration over CAN (firmware 2.12+)
 
-The **AstoCAN Config** app on a Mac can find the board and send it the same commands as USB, through a Kvaser adapter on the chassis side (Bus B, ports 1B–5B, or the car's OBD/CAN port). It is on by default. Use it with the car parked.
+The **AstoCAN Config** app on a Mac can find the board and send it the same commands as USB, through a Kvaser adapter on the chassis side (Bus B, ports 1B–5B, or the car's OBD/CAN port). It is on by default. Use it with the car parked. The app opens this same config tool, connected over CAN (the header shows **Over CAN**): everything works as over USB except Record & replay and the Firmware tab, since firmware is updated from the app's device list instead.
 
 - The app's frames are 29-bit IDs starting `0x1FFA…`. The board never forwards them to the ECU.
 - The chassis-side hardware filter can't pass 29-bit frames and the car's 11-bit IDs at the same time, so the app first sends one 11-bit **wake-up** frame on `0x7FE` (data `D1 01 57 41 4B 45 00 00`). The filter then stays open until 60 seconds after the app's last message, plus 30 seconds. A `0x7FE` frame with other data is routed normally. If something in your car uses `0x7FE`, choose another ID.

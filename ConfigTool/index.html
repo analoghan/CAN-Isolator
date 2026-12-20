@@ -497,7 +497,8 @@ async function connect() {
 async function openPort(port, quiet, keepEdits) {
   try { await port.open({ baudRate: 115200 }); }
   catch (e) {
-    if (!quiet && port.ble) toast('Bluetooth connection failed: ' + e.message + '. Check the code. If this computer isn’t paired (or was forgotten), remove the board in its Bluetooth settings, then Bus settings → Allow pairing… over USB.', true);
+    if (!quiet && port.can) toast(e.message + '. Close this window and open the app again.', true);
+    else if (!quiet && port.ble) toast('Bluetooth connection failed: ' + e.message + '. Check the code. If this computer isn’t paired (or was forgotten), remove the board in its Bluetooth settings, then Bus settings → Allow pairing… over USB.', true);
     else if (!quiet) toast('Could not open the port: ' + e.message + '. Is another program (serial monitor, PlatformIO, Arduino IDE) using it?', true);
     return false;
   }
@@ -522,7 +523,7 @@ async function openPort(port, quiet, keepEdits) {
     if (!quiet) toast('Connected to ' + h.fw + ' ' + h.ver);
     if (!h.features?.includes('ecuA')) toast('This board runs firmware ' + h.ver + ', which calls the chassis side Bus A and the ECU Bus B: the opposite of this page. Update it to 2.12.0 or newer (Firmware tab) before changing settings.', true);
   } catch (e) {
-    if (!quiet) toast(e.message + (port.ble ? '. The board may be in use over USB, or not paired.' : '. Is this a CANisolator running firmware 2.0 or newer?'), true);
+    if (!quiet) toast(e.message + (port.can ? '. The board may be in use over USB (CAN waits 3 s after USB), or off the bus.' : port.ble ? '. The board may be in use over USB, or not paired.' : '. Is this a CANisolator running firmware 2.0 or newer?'), true);
     await disconnect();
     render();
     return false;
@@ -583,6 +584,40 @@ class BlePort {
   async close() { this.dev.gatt.disconnect(); }
 }
 
+// ---------------------------------------------------------------------------
+// AstoCAN Config app: the app serves this page on 127.0.0.1 with ?node=N and
+// passes each command line to the board over CAN (the chassis side, through a
+// Kvaser adapter). Everything works as over USB except replay and USB firmware
+// updates; the app's home screen updates the firmware over CAN.
+// ---------------------------------------------------------------------------
+const CAN_NODE = new URLSearchParams(location.search).get('node');
+const canApp = () => CAN_NODE !== null && /^https?:$/.test(location.protocol) && /^(127\.0\.0\.1|localhost)$/.test(location.hostname);
+const canMode = () => !!link.port?.can;
+const CAN_USB_TABS = new Set(['replay', 'firmware']);
+
+// Looks like a Web Serial port, like BlePort.
+class CanPort {
+  constructor(node) { this.node = node; this.can = true; }
+  async open() {
+    const ws = new WebSocket(`ws://${location.host}/ws/isolator?node=${encodeURIComponent(this.node)}`);
+    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error('The AstoCAN Config app isn’t answering')); });
+    const te = new TextEncoder(), td = new TextDecoder();
+    let ctl, over = false;
+    this.readable = new ReadableStream({ start: (c) => { ctl = c; }, cancel: () => { over = true; } });
+    ws.onmessage = (e) => { if (!over) ctl.enqueue(te.encode(e.data)); };
+    ws.onclose = () => { if (!over) { over = true; try { ctl.close(); } catch {} } };
+    this.writable = new WritableStream({ write: (b) => ws.send(td.decode(b)) });
+    this.ws = ws;
+  }
+  async close() { try { this.ws?.close(); } catch {} }
+}
+
+async function connectCan(quiet) {
+  if (await openPort(new CanPort(CAN_NODE), quiet, false)) return true;
+  render();
+  return false;
+}
+
 async function connectBle() {
   if (!navigator.bluetooth) { toast('This browser can’t use Bluetooth. Use Google Chrome or Microsoft Edge (not on iPhone or iPad).', true); return; }
   if (state.editDirty && !confirm('You have edits that are not on a board. Connecting loads the board’s settings and drops them. Continue?')) return;
@@ -610,7 +645,25 @@ function updateBle() {
      : state.tab === 'monitor' || state.tab === 'graph' ? 'Up to about 480 frames a second: filter to the IDs you need, or frames will be missed.'
      : 'Nothing on the board can be changed over this connection.');
   $('#main').inert = on && tab === 'view';
-  $('#btnBle').hidden = state.connected || !navigator.bluetooth;
+  $('#btnBle').hidden = state.connected || !navigator.bluetooth || canApp();
+}
+
+function canUsbView() {
+  return h('div', { class: 'panel' },
+    h('h2', {}, state.tab === 'firmware' ? 'Update the firmware from the app’s device list' : 'Connect by USB to use this tab'),
+    h('p', {}, state.tab === 'firmware'
+      ? 'Over CAN, firmware is installed from the AstoCAN Config device list: go back to Devices and click “Update firmware…”. The board checks the file and keeps its current firmware until the new one is confirmed.'
+      : 'Recording and replay need more speed than the configuration link over CAN gives. To watch a few IDs, use the Frame monitor or Graph.'),
+    state.tab === 'firmware' ? h('p', {}, h('a', { href: '/' }, '← Devices')) : null);
+}
+
+function canWaitView() {
+  return h('div', { class: 'empty' }, h('div', { class: 'welcome' },
+    h('h2', {}, 'Connecting over CAN…'),
+    h('p', { class: 'lead' }, `Board at node ${CAN_NODE}, through the Kvaser adapter on the chassis side.`),
+    h('div', { class: 'actions' },
+      h('button', { class: 'primary', onclick: () => connectCan(false) }, 'Try again'),
+      h('button', { onclick: () => { location.href = '/'; } }, '← Devices'))));
 }
 
 function usbOnlyView() {
@@ -1032,7 +1085,11 @@ function markDirty() {
 // Header and action bar
 // ===========================================================================
 function updateHeader() {
-  if (!('serial' in navigator) && navigator.bluetooth) $('#btnConnect').hidden = !state.connected;
+  if (canApp()) {
+    $('#btnBle').hidden = true;
+    $('#btnConnect').textContent = '← Devices';
+    $('#btnConnect').title = 'Back to the AstoCAN Config device list';
+  } else if (!('serial' in navigator) && navigator.bluetooth) $('#btnConnect').hidden = !state.connected;
   else if (!('serial' in navigator)) {
     const b = $('#btnConnect');
     b.textContent = 'Needs Chrome or Edge';
@@ -1041,10 +1098,10 @@ function updateHeader() {
   const cp = $('#connPill');
   cp.className = 'pill ' + (state.connected ? 'ok' : '');
   cp.lastElementChild.textContent = state.connected ? 'Connected' : 'Not connected';
-  $('#btnConnect').textContent = state.connected ? 'Disconnect' : 'Connect';
+  if (!canApp()) $('#btnConnect').textContent = state.connected ? 'Disconnect' : 'Connect';
   const bn = state.connected ? state.hello?.name || '' : '';
   document.title = (bn ? bn + ' · ' : '') + 'CANisolator Config';
-  if (state.connected) cp.lastElementChild.textContent = (bleMode() ? 'Bluetooth, monitoring only' : 'Connected') + (bn ? ': ' + bn : '');
+  if (state.connected) cp.lastElementChild.textContent = (canMode() ? 'Over CAN' : bleMode() ? 'Bluetooth, monitoring only' : 'Connected') + (bn ? ': ' + bn : '');
   updateBle();
   $('#fwInfo').textContent = state.hello && state.connected ? `${state.hello.fw} ${state.hello.ver} · last reset: ${state.hello.reset}` : '';
 
@@ -1086,8 +1143,10 @@ function renderTab(live) {
   for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('active', b.dataset.tab === state.tab);
   const main = $('#main');
   if (state.tab === 'help') { if (!live) main.replaceChildren(helpView()); return; }   // help works offline / unsupported browsers too
-  if (!('serial' in navigator) && !navigator.bluetooth) { main.replaceChildren(unsupportedView()); return; }
+  if (!('serial' in navigator) && !navigator.bluetooth && !canApp()) { main.replaceChildren(unsupportedView()); return; }
   updateBle();
+  if (canMode() && CAN_USB_TABS.has(state.tab)) { if (!live) main.replaceChildren(canUsbView()); return; }
+  if (canApp() && !state.connected && !state.edit) { if (!live) main.replaceChildren(canWaitView()); return; }
   if (bleTab() === 'usb') { if (!live) main.replaceChildren(usbOnlyView()); return; }
   if (!state.edit) { if (!live) main.replaceChildren(emptyView()); return; }
   if (live) {
@@ -2699,6 +2758,18 @@ async function fwInstall() {
 
 // After 'reboot' the USB port goes away and comes back; reopen it without the chooser.
 async function restartAndReconnect() {
+  if (canMode()) {                               // no reply comes: the board restarts while answering
+    try { await locked(() => sendRaw('reboot\n')); } catch {}
+    await new Promise(r => setTimeout(r, 300));
+    await disconnect();
+    const t0 = Date.now();
+    await new Promise(r => setTimeout(r, 2500));
+    while (Date.now() - t0 < 30000) {
+      if (await openPort(new CanPort(CAN_NODE), true)) return true;
+      await new Promise(r => setTimeout(r, 1500));
+    }
+    return false;
+  }
   try { await locked(() => sendRaw('reboot\n')); } catch {}
   await new Promise(r => setTimeout(r, 300));
   await disconnect();
@@ -4690,7 +4761,10 @@ async function importFile(file) {
 // ===========================================================================
 $('#numFmt').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setNumFmt(b.dataset.f); });
 $('#btnBle').addEventListener('click', connectBle);
-$('#btnConnect').addEventListener('click', () => state.connected ? disconnect() : connect());
+$('#btnConnect').addEventListener('click', () => {
+  if (canApp()) { location.href = '/'; return; }
+  state.connected ? disconnect() : connect();
+});
 $('#tabs').addEventListener('click', (e) => {
   const t = e.target.closest('button'); if (!t) return;
   if (t.dataset.tab === 'help') { openHelp(state.tab === 'help' ? 'start' : HELP_FOR_TAB[state.tab]); return; }
@@ -4720,6 +4794,7 @@ window.addEventListener('beforeunload', (e) => { if (state.editDirty) { e.preven
 
 // Imported file in offline mode: show the editor without hello data.
 render();
+if (canApp()) connectCan(false);
 </script>
 </body>
 </html>
