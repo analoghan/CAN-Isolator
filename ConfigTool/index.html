@@ -375,11 +375,13 @@
   <button id="btnSave" title="Store the settings in the board's flash so they survive power-off">Save to board</button>
   <button id="btnDiscard" title="Throw away edits made in this page and reload the board's settings">Discard edits</button>
   <button id="btnReview" title="List what your edits change compared with what the board is running">Review changes</button>
+  <button id="btnDraft" hidden title="Keep these settings in the AstoCAN Config app's draft, to send to a board later">Save draft</button>
   <details class="more" id="moreMenu">
     <summary>More…</summary>
     <div class="menu">
       <button id="btnExport">Export settings to a file…</button>
       <button id="btnImport">Import settings from a file…</button>
+      <button id="btnDraftNew" hidden>Save as a draft in the app…</button>
       <hr>
       <button id="btnRevert">Board: go back to saved settings</button>
       <button id="btnDefaults">Board: run factory defaults (not saved)</button>
@@ -612,6 +614,53 @@ class CanPort {
   async close() { try { this.ws?.close(); } catch {} }
 }
 
+// AstoCAN Config app: settings drafts. ?draft=ID loads a draft the app keeps, to edit without a board; with
+// ?node=N as well, it is loaded on top of that board's settings, to review and save to the board.
+const DRAFT_ID = new URLSearchParams(location.search).get('draft');
+const inApp = () => /^https?:$/.test(location.protocol) && /^(127\.0\.0\.1|localhost)$/.test(location.hostname) && (CAN_NODE !== null || DRAFT_ID !== null);
+let draft = null;          // { id, name, saved: the draft's settings as last saved, JSON }
+function exportData() {
+  return { format: 'CanIsolatorC6-settings', version: 2, saved: new Date().toISOString(), firmware: state.hello ? state.hello.ver : null, settings: state.edit, signals: sigStore };
+}
+const draftJson = () => JSON.stringify({ s: state.edit, g: sigStore });
+const draftUnsaved = () => !!draft && !!state.edit && draftJson() !== draft.saved;
+async function loadDraft() {
+  try {
+    const r = await fetch('/api/drafts/' + encodeURIComponent(DRAFT_ID), { cache: 'no-store' });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || r.statusText);
+    if (!importData(d.content, true)) return;
+    draft = { id: d.id, name: d.name, saved: draftJson() };
+    if (!state.connected) { state.editDirty = false; if (state.tab === 'status') state.tab = 'routes'; }
+    toast(state.connected ? `Draft “${d.name}” loaded on top of the board’s settings. Review changes, then Save to board.`
+                          : `Offline draft “${d.name}”. Save draft keeps your changes; send it to a board from the device list.`);
+    render();
+  } catch (e) { toast('Couldn’t load the draft: ' + e.message, true); }
+}
+async function saveDraft() {
+  if (!draft || !state.edit) return;
+  try {
+    const r = await fetch('/api/drafts/' + encodeURIComponent(draft.id), { method: 'POST', body: JSON.stringify({ content: exportData() }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || r.statusText);
+    draft.saved = draftJson();
+    toast(`Saved in the draft “${draft.name}”.`);
+    updateHeader();
+  } catch (e) { toast('Couldn’t save the draft: ' + e.message, true); }
+}
+async function newDraft() {
+  closeMenu();
+  if (!state.edit) return;
+  const name = prompt('Name for the draft:', (state.hello?.name || 'CANisolator') + ' ' + new Date().toISOString().slice(0, 10));
+  if (!name) return;
+  try {
+    const r = await fetch('/api/drafts', { method: 'POST', body: JSON.stringify({ device: 'isolator', name, content: exportData() }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || r.statusText);
+    toast(`Saved as the draft “${d.name}”: find it under Drafts in the device list.`);
+  } catch (e) { toast('Couldn’t make the draft: ' + e.message, true); }
+}
+
 async function connectCan(quiet) {
   if (await openPort(new CanPort(CAN_NODE), quiet, false)) return true;
   render();
@@ -645,7 +694,7 @@ function updateBle() {
      : state.tab === 'monitor' || state.tab === 'graph' ? 'Up to about 480 frames a second: filter to the IDs you need, or frames will be missed.'
      : 'Nothing on the board can be changed over this connection.');
   $('#main').inert = on && tab === 'view';
-  $('#btnBle').hidden = state.connected || !navigator.bluetooth || canApp();
+  $('#btnBle').hidden = state.connected || !navigator.bluetooth || canApp() || inApp();
 }
 
 function canUsbView() {
@@ -1124,6 +1173,19 @@ function updateHeader() {
   $('#btnReview').disabled = !c || !state.editDirty;
   for (const id of ['btnRevert', 'btnDefaults', 'btnErase', 'btnReboot']) $('#' + id).disabled = !c;
   $('#actionMsg').textContent = busyLabel || (state.editDirty ? 'You have edits that are not on the board yet.' : '');
+  if (inApp()) {
+    $('#btnDraftNew').hidden = !state.edit;
+    $('#btnDraft').hidden = !draft;
+    $('#btnDraft').disabled = !draftUnsaved();
+    const draftOnly = !!DRAFT_ID && CAN_NODE === null;
+    for (const id of ['btnSend', 'btnSave', 'btnDiscard', 'btnReview']) $('#' + id).hidden = draftOnly;
+    if (draftOnly) {                                    // a draft on its own, no board
+      $('#btnConnect').textContent = '← Devices';
+      cp.lastElementChild.textContent = 'Offline draft';
+      if (draft) { pill.hidden = false; pill.title = ''; pill.className = 'pill ' + (draftUnsaved() ? 'warn' : 'ok'); pill.textContent = `“${draft.name}”` + (draftUnsaved() ? ': unsaved changes' : ': saved'); }
+      $('#actionMsg').textContent = draftUnsaved() ? 'Changes not saved in the draft yet.' : 'Send it to a board from the device list when one is on the bus.';
+    }
+  }
 }
 
 // Keep the tab bar just under the (sticky, possibly wrapped) header.
@@ -1143,7 +1205,7 @@ function renderTab(live) {
   for (const b of document.querySelectorAll('#tabs button')) b.classList.toggle('active', b.dataset.tab === state.tab);
   const main = $('#main');
   if (state.tab === 'help') { if (!live) main.replaceChildren(helpView()); return; }   // help works offline / unsupported browsers too
-  if (!('serial' in navigator) && !navigator.bluetooth && !canApp()) { main.replaceChildren(unsupportedView()); return; }
+  if (!('serial' in navigator) && !navigator.bluetooth && !inApp()) { main.replaceChildren(unsupportedView()); return; }
   updateBle();
   if (canMode() && CAN_USB_TABS.has(state.tab)) { if (!live) main.replaceChildren(canUsbView()); return; }
   if (canApp() && !state.connected && !state.edit) { if (!live) main.replaceChildren(canWaitView()); return; }
@@ -4719,7 +4781,7 @@ async function reviewForSend(always) {
 // ===========================================================================
 function exportFile() {
   closeMenu();
-  const data = { format: 'CanIsolatorC6-settings', version: 2, saved: new Date().toISOString(), firmware: state.hello ? state.hello.ver : null, settings: state.edit, signals: sigStore };
+  const data = exportData();
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const a = h('a', { href: URL.createObjectURL(blob), download: `isolator-settings-${new Date().toISOString().slice(0, 10)}.json` });
   document.body.append(a); a.click(); a.remove();
@@ -4731,8 +4793,13 @@ function exportFile() {
 function upgradeBusNames(s) { s.swap = 0; }
 
 async function importFile(file) {
+  try { importData(JSON.parse(await file.text())); }
+  catch (e) { toast('Import failed: ' + e.message, true); }
+}
+
+// A settings file's contents into the page. quiet: no toast (drafts say their own). Returns true when loaded.
+function importData(data, quiet) {
   try {
-    const data = JSON.parse(await file.text());
     if (data.format !== 'CanIsolatorC6-settings' || !data.settings) throw new Error('Not an isolator settings file');
     const s = data.settings;
     const need = ['baud', 'swap', 'def', 'txMaxAge', 'btnStale', 'btnId', 'btnExt', 'btn', 'routes'];
@@ -4751,9 +4818,10 @@ async function importFile(file) {
     state.edit = JSON.parse(JSON.stringify(s));
     if (data.signals && typeof data.signals === 'object') { Object.assign(sigStore, data.signals); saveSigStore(); }
     state.editDirty = true;
-    toast(state.connected ? 'Loaded. Review it, then Send or Save to the board.' : 'Loaded for offline editing. Connect to send it to a board.');
+    if (!quiet) toast(state.connected ? 'Loaded. Review it, then Send or Save to the board.' : 'Loaded for offline editing. Connect to send it to a board.');
     render();
-  } catch (e) { toast('Import failed: ' + e.message, true); }
+    return true;
+  } catch (e) { toast('Import failed: ' + e.message, true); return false; }
 }
 
 // ===========================================================================
@@ -4762,7 +4830,7 @@ async function importFile(file) {
 $('#numFmt').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) setNumFmt(b.dataset.f); });
 $('#btnBle').addEventListener('click', connectBle);
 $('#btnConnect').addEventListener('click', () => {
-  if (canApp()) { location.href = '/'; return; }
+  if (canApp() || inApp()) { location.href = '/'; return; }
   state.connected ? disconnect() : connect();
 });
 $('#tabs').addEventListener('click', (e) => {
@@ -4775,6 +4843,8 @@ $('#btnReview').addEventListener('click', async () => { if (await reviewForSend(
 $('#btnSave').addEventListener('click', actSave);
 $('#btnDiscard').addEventListener('click', actDiscard);
 $('#btnExport').addEventListener('click', exportFile);
+$('#btnDraft').addEventListener('click', saveDraft);
+$('#btnDraftNew').addEventListener('click', newDraft);
 $('#btnImport').addEventListener('click', () => { closeMenu(); $('#fileInput').click(); });
 $('#fileInput').addEventListener('change', (e) => { if (e.target.files[0]) importFile(e.target.files[0]); e.target.value = ''; });
 $('#btnRevert').addEventListener('click', () => actBoard('revert', 'Board is back on its saved settings.', 'Throw away the board’s unsaved settings and go back to what is saved in flash?'));
@@ -4790,11 +4860,12 @@ document.addEventListener('keydown', (e) => {
   e.preventDefault();
   if (state.tab === 'help') { state.tab = helpBackTab || 'status'; renderTab(false); } else openHelp(HELP_FOR_TAB[state.tab]);
 });
-window.addEventListener('beforeunload', (e) => { if (state.editDirty) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('beforeunload', (e) => { if (draft ? draftUnsaved() || (state.connected && state.editDirty) : state.editDirty) { e.preventDefault(); e.returnValue = ''; } });
 
 // Imported file in offline mode: show the editor without hello data.
 render();
-if (canApp()) connectCan(false);
+if (canApp()) connectCan(false).then(() => { if (DRAFT_ID) loadDraft(); });
+else if (inApp() && DRAFT_ID) loadDraft();
 </script>
 </body>
 </html>
