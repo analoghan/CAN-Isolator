@@ -893,6 +893,11 @@ async function reloadFromBoard() {
 async function uploadEdit() {
   const errs = modelErrors(state.edit);
   if (errs.length) throw new Error('Fix these first: ' + errs.slice(0, 3).join('; '));
+  // In the AstoCAN Config app: it keeps what the board runs now as a backup first (one-click undo on its home page)
+  if (canApp()) {
+    try { await fetch(`/api/backup?node=${encodeURIComponent(CAN_NODE)}&reason=${encodeURIComponent('changes from the config tool')}`, { method: 'POST' }); }
+    catch (e) { /* the change still goes ahead */ }
+  }
   return locked(async () => {
     await requestOk('begin');
     let batch = '';

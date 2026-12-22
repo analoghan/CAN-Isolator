@@ -151,7 +151,7 @@
 #include "mbedtls/base64.h"
 #include "psa/crypto.h"
 
-#define FW_VERSION_STR "2.14.0"
+#define FW_VERSION_STR "2.15.0"
 static const char    *FW_NAME       = "CanIsolatorC6";
 static const char    *FW_VERSION    = FW_VERSION_STR;
 // Marker the config tool looks for in a .bin before updating, so it can show
@@ -2516,6 +2516,8 @@ static void otaAbort() {
   otaActive = false;
 }
 
+static void ccOtherSet(const char *v);              // CanConf.h: the other slot's firmware version
+static void ccOtherRescan();
 static void cmdOta(char *p) {
   if (otaActive && otaByCan) { replyErr("ota", "an update over CAN is in progress"); return; }
   p = skipSpaces(p);
@@ -2532,6 +2534,7 @@ static void cmdOta(char *p) {
     if (size > otaPart->size) { replyErr("ota", "image larger than the update slot"); return; }
     if (esp_ota_begin(otaPart, OTA_WITH_SEQUENTIAL_WRITES, &otaHandle) != ESP_OK) { replyErr("ota", "could not start the update"); return; }
     otaActive = true; otaByCan = false; otaSize = size; otaWritten = 0; otaCrc = 0; otaLastMs = millis();
+    ccOtherSet("");                                  // the other slot is being overwritten (CanConf.h)
     lbStart(); lbf("{\"t\":\"ok\",\"re\":\"ota\",\"part\":\"%s\",\"max\":%lu}", otaPart->label, (unsigned long)otaPart->size); lbSend();
   } else if (!strcmp(sub, "data")) {
     uint32_t off;
@@ -2568,6 +2571,7 @@ static void cmdOta(char *p) {
     if (e != ESP_OK) { replyErr("ota", e == ESP_ERR_OTA_VALIDATE_FAILED ? "not a valid ESP32-C6 firmware image" : "could not finish the update"); return; }
     if (esp_ota_set_boot_partition(otaPart) != ESP_OK) { replyErr("ota", "could not select the new firmware"); return; }
     otaReady = true;
+    ccOtherRescan();
     lbStart(); lbf("{\"t\":\"ok\",\"re\":\"ota\",\"ready\":1}"); lbSend();
   } else if (!strcmp(sub, "abort")) {
     otaAbort(); replyOk("ota");

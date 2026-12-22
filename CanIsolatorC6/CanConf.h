@@ -47,6 +47,11 @@ static uint32_t lastCanMs = 0;                    // last request from the app
 
 static inline uint32_t ccId(uint8_t fn) { return ((uint32_t)ccPrefix << 16) | ((uint32_t)fn << 12) | ccNode; }
 
+// The other app slot's firmware version (below, with the update steps)
+static char ccOtherVer[16] = "";
+static volatile bool ccOtherKnown = false;        // the boot scan has finished (or an update step set it)
+static void ccOtherStart();
+
 static void ccLoad() {
   esp_efuse_mac_get_default(ccMac);
   ccNodeAuto = esp_rom_crc32_le(0, ccMac, 6) & 0xFFF;
@@ -65,6 +70,7 @@ static void ccLoad() {
   // Started by 'U a': the new firmware runs on trial until the app confirms it.
   if (prob && fwPendingVerify) ccProbation = true;
   else if (prob) putBoardULong("ccprob", 0);
+  ccOtherStart();                                 // the other slot's version, in the background
 }
 
 // The chassis-side hardware filter passes the wake-up ID while this is on.
@@ -93,7 +99,7 @@ static uint32_t ccTxLen = 0, ccTxPos = 0;
 static uint8_t  ccTxSeq = 0, ccTxBs = 0, ccTxBsLeft = 0;
 static uint32_t ccTxGapUs = 1000, ccTxNextUs = 0, ccTxWaitSince = 0;
 static bool     ccTxBusy = false, ccTxWaitFc = false;
-static char     ccSmall[240];                    // short responses (info, errors)
+static char     ccSmall[320];                    // short responses (info, errors)
 
 static bool ccFrame(uint32_t id, const uint8_t *d, uint8_t n) {
   CAN_message_t m;
@@ -186,10 +192,10 @@ static void ccInfo() {
   static const esp_partition_t *last = esp_ota_get_last_invalid_partition();
   int n = snprintf(ccSmall, sizeof(ccSmall),
       "I{\"type\":\"CANisolator\",\"hw\":\"%s\",\"name\":\"%s\",\"fw\":\"%s\",\"proto\":%u,\"node\":%u,"
-      "\"slot\":\"%s\",\"slotMax\":%lu,\"pendingConfirm\":%u,\"probation\":%lu,\"rolledBack\":%u}",
+      "\"slot\":\"%s\",\"slotMax\":%lu,\"pendingConfirm\":%u,\"probation\":%lu,\"rolledBack\":%u,\"other\":\"%s\",\"otherFw\":\"%s\",\"otherKnown\":%u}",
       boardMac, boardName, FW_VERSION, CC_PROTO, ccNode, esp_ota_get_running_partition()->label,
       nxt ? (unsigned long)nxt->size : 0UL, fwPendingVerify,
-      ccProbation && millis() < CC_PROBATION_MS ? (unsigned long)((CC_PROBATION_MS - millis()) / 1000) : 0UL, last != nullptr);
+      ccProbation && millis() < CC_PROBATION_MS ? (unsigned long)((CC_PROBATION_MS - millis()) / 1000) : 0UL, last != nullptr, nxt ? nxt->label : "", ccOtherVer, (unsigned)ccOtherKnown);
   if (n > 0) ccSend(ccSmall, (uint32_t)n < sizeof(ccSmall) ? (uint32_t)n : sizeof(ccSmall) - 1);
 }
 
@@ -201,6 +207,7 @@ static void ccInfo() {
 //   U a                               activate: restart into it, on trial (ccProbation)
 //   U c                               confirm: the new firmware stays
 //   U x                               abort
+//   U r                               start the firmware in the other slot, on trial (as after U a)
 // Responses: 'U' + JSON, or 'E' + text. Routing continues throughout (flash
 // writes pause it briefly). After 'U a' the new firmware must be confirmed
 // over CAN within CC_PROBATION_MS (and both CAN controllers must be up), or
@@ -230,6 +237,74 @@ static void ccTagScan(const uint8_t *d, size_t n) {
   }
 }
 
+// ---- the firmware in the other app slot ('U r') --------------------------------------------------------------------
+// After an update the other slot holds the previous firmware. 'U r' starts it, on the same trial as a new one (the app
+// confirms it), so the app can go back (or forward again) without a file. Its version comes from its firmware tag,
+// found by a low-priority task at boot (reading through the flash cache: it never holds up CAN), and kept up to date
+// by the update steps. 'I' reports it as "otherFw" ("" when the slot holds nothing this device can start).
+struct CcTag { uint8_t pos, len; bool found; char ver[16]; };
+static void ccTagFeed(CcTag &t, const uint8_t *d, size_t n) {
+  const uint8_t L = sizeof(CC_TAG_PREFIX) - 1;
+  for (size_t i = 0; i < n && !t.found; i++) {
+    const char ch = (char)d[i];
+    if (t.pos < L) {
+      if (ch == CC_TAG_PREFIX[t.pos]) t.pos++;
+      else t.pos = (ch == CC_TAG_PREFIX[0]) ? 1 : 0;
+    } else if (ch == ':' && t.len) { t.ver[t.len] = 0; t.found = true; }
+    else if (t.len < sizeof(t.ver) - 1 && ((ch >= '0' && ch <= '9') || ch == '.' || ch == '-' || (ch >= 'a' && ch <= 'z'))) t.ver[t.len++] = ch;
+    else { t.pos = (ch == CC_TAG_PREFIX[0]) ? 1 : 0; t.len = 0; }
+  }
+}
+
+
+// The other slot holds an image the bootloader would start (not marked invalid or aborted).
+static bool ccOtherBootable(const esp_partition_t *p) {
+  esp_app_desc_t desc;
+  if (!p || esp_ota_get_partition_description(p, &desc) != ESP_OK) return false;
+  esp_ota_img_states_t st;
+  return !(esp_ota_get_state_partition(p, &st) == ESP_OK && (st == ESP_OTA_IMG_INVALID || st == ESP_OTA_IMG_ABORTED));
+}
+
+// The version in the other slot's firmware tag, or "" (not this device's firmware, or nothing there).
+static void ccOtherFind(char *out, size_t n) {
+  out[0] = 0;
+  const esp_partition_t *p = esp_ota_get_next_update_partition(nullptr);
+  if (!ccOtherBootable(p)) return;
+  CcTag t = {};
+  const void *map = nullptr;
+  esp_partition_mmap_handle_t h;
+  if (esp_partition_mmap(p, 0, p->size, ESP_PARTITION_MMAP_DATA, &map, &h) == ESP_OK) {
+    const uint8_t *m = (const uint8_t *)map;
+    for (uint32_t off = 0; off < p->size && !t.found; off += 4096) {
+      ccTagFeed(t, m + off, p->size - off < 4096 ? p->size - off : 4096);
+      if ((off & 0xFFFF) == 0) vTaskDelay(1);     // let everything else run
+    }
+    esp_partition_munmap(h);
+  } else {
+    static uint8_t buf[512];
+    for (uint32_t off = 0; off < p->size && !t.found; off += sizeof(buf)) {
+      if (esp_partition_read(p, off, buf, sizeof(buf)) != ESP_OK) break;
+      ccTagFeed(t, buf, sizeof(buf));
+      if ((off & 0x3FFF) == 0) vTaskDelay(1);
+    }
+  }
+  if (t.found) strlcpy(out, t.ver, n);
+}
+
+static void ccOtherTask(void *) {
+  char v[16];
+  ccOtherFind(v, sizeof(v));
+  if (!ccOtherKnown) { strlcpy(ccOtherVer, v, sizeof(ccOtherVer)); ccOtherKnown = true; }
+  vTaskDelete(nullptr);
+}
+
+static void ccOtherStart() { xTaskCreate(ccOtherTask, "ccOther", 4096, nullptr, 1, nullptr); }
+
+// An update step changed the other slot: v is what it holds now ("" = nothing to start).
+static void ccOtherSet(const char *v) { strlcpy(ccOtherVer, v, sizeof(ccOtherVer)); ccOtherKnown = true; }
+// USB "ota end": the other slot changed; find its version again.
+static void ccOtherRescan() { ccOtherKnown = false; ccOtherStart(); }
+
 static void ccUpdateAbort() {
   if (otaActive && otaByCan) { otaAbort(); psa_hash_abort(&ccSha); }
   otaByCan = false;
@@ -257,6 +332,7 @@ static void ccUpdate() {
     memcpy(ccShaWant, ccRx + 6, 32);
     otaActive = true; otaByCan = true; otaSize = size; otaWritten = 0; otaCrc = 0; otaLastMs = millis();
     ccTagPos = 0; ccVerLen = 0; ccTagFound = false;
+    ccOtherSet("");                                // being overwritten
     snprintf(r, rn, "U{\"ok\":1,\"slot\":\"%s\",\"max\":%lu,\"block\":4096}", otaPart->label, (unsigned long)otaPart->size);
     ccSend(r, strlen(r));
   } else if (op == 'd') {
@@ -287,6 +363,7 @@ static void ccUpdate() {
     if (e != ESP_OK) { otaByCan = false; ccSendText('E', e == ESP_ERR_OTA_VALIDATE_FAILED ? "not a valid ESP32-C6 firmware image" : "could not finish the update"); return; }
     if (esp_ota_set_boot_partition(otaPart) != ESP_OK) { otaByCan = false; ccSendText('E', "could not select the new firmware"); return; }
     otaReady = true;
+    ccOtherSet(ccVer);
     snprintf(r, rn, "U{\"ok\":1,\"ready\":1,\"version\":\"%s\"}", ccVer);
     ccSend(r, strlen(r));
   } else if (op == 'a') {
@@ -301,6 +378,19 @@ static void ccUpdate() {
     fwPendingVerify = false;
     if (ccProbation) { ccProbation = false; putBoardULong("ccprob", 0); }
     snprintf(r, rn, "U{\"ok\":1,\"confirmed\":%u,\"fw\":\"%s\"}", was, FW_VERSION);
+    ccSend(r, strlen(r));
+  } else if (op == 'r') {                        // start the firmware in the other slot, on trial
+    if (otaActive) { ccSendText('E', "an update is in progress"); return; }
+    if (ccProbation) { ccSendText('E', "the new firmware is waiting for its confirm"); return; }
+    const esp_partition_t *p = esp_ota_get_next_update_partition(nullptr);
+    char v[16];
+    ccOtherFind(v, sizeof(v));                      // again, now: the slot must hold this device's firmware
+    ccOtherSet(v);
+    if (!v[0]) { ccSendText('E', "the other slot has no firmware for this device"); return; }
+    if (esp_ota_set_boot_partition(p) != ESP_OK) { ccSendText('E', "the firmware in the other slot failed its check"); return; }
+    if (!putBoardULong("ccprob", 1)) { ccSendText('E', "flash write failed"); return; }
+    ccRestartAt = millis() + 300;
+    snprintf(r, rn, "U{\"ok\":1,\"restarting\":1,\"trialSeconds\":%lu,\"version\":\"%s\"}", (unsigned long)(CC_PROBATION_MS / 1000), v);
     ccSend(r, strlen(r));
   } else if (op == 'x') {
     ccUpdateAbort();
