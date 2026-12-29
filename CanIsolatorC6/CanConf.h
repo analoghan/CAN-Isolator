@@ -479,8 +479,8 @@ static void ccOnFrame(const CAN_message_t &m, uint32_t now) {
 
 // Every loop pass.
 static void ccService(uint32_t now) {
-  if (ccRestartAt && (int32_t)(millis() - ccRestartAt) >= 0) esp_restart();    // 'U a'
-  if (ccProbation && now >= CC_PROBATION_MS) esp_restart();   // not confirmed: the bootloader rolls back
+  if (ccRestartAt && (int32_t)(millis() - ccRestartAt) >= 0) rlRestart(RLW_UPDATE);    // 'U a'
+  if (ccProbation && now >= CC_PROBATION_MS) rlRestart(RLW_ROLLBACK);   // not confirmed: the bootloader rolls back
   if (otaByCan && !otaActive && !otaReady) otaByCan = false;  // idle abort (otaService)
   if (!ccOn) return;
   if (ccHereDue && (int32_t)(now - ccHereDueMs) >= 0) {

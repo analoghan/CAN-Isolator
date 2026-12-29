@@ -151,7 +151,7 @@
 #include "mbedtls/base64.h"
 #include "psa/crypto.h"
 
-#define FW_VERSION_STR "2.15.0"
+#define FW_VERSION_STR "2.16.0"
 static const char    *FW_NAME       = "CanIsolatorC6";
 static const char    *FW_VERSION    = FW_VERSION_STR;
 // Marker the config tool looks for in a .bin before updating, so it can show
@@ -2110,8 +2110,8 @@ static void replyErr(const char *cmd, const char *msg) {
 // ---------------------------------------------------------------------------
 // USB link: replies
 // ---------------------------------------------------------------------------
-static const char *resetReasonName() {
-  switch (esp_reset_reason()) {
+static const char *resetReasonName(esp_reset_reason_t r) {
+  switch (r) {
     case ESP_RST_POWERON:  return "power-on";
     case ESP_RST_SW:       return "software restart";
     case ESP_RST_PANIC:    return "crash (panic)";
@@ -2169,8 +2169,8 @@ static void sendHello() {
       bleOn, bleWant, bleWant != bleRun, bleAdvName, bleAdvErr, hostIsBle, bleBonds);
   lbf(",\"name\":\"%s\",\"nameLen\":%u,\"mac\":\"%s\"", boardName, BOARD_NAME_LEN - 1, boardMac);
   canBreath();
-  lbf(",\"reset\":\"%s\",\"canOk\":[%u,%u],\"features\":[\"mon\",\"txp\",\"gen2\",\"ota\",\"xf\",\"rp\",\"ev\",\"load\",\"chg\",\"getsaved\",\"xf2\",\"ck\",\"name\",\"ble\",\"ble2\",\"led\",\"cancfg\",\"ecuA\",\"canmon\"],\"monFilters\":%u,\"txpSlots\":%u,\"rpRing\":%u}",
-      resetReasonName(), canOk[0], canOk[1], MON_MAX_FILTERS, TXP_SLOTS, RP_RING);
+  lbf(",\"reset\":\"%s\",\"canOk\":[%u,%u],\"features\":[\"mon\",\"txp\",\"gen2\",\"ota\",\"xf\",\"rp\",\"ev\",\"load\",\"chg\",\"getsaved\",\"xf2\",\"ck\",\"name\",\"ble\",\"ble2\",\"led\",\"cancfg\",\"ecuA\",\"canmon\",\"restarts\"],\"monFilters\":%u,\"txpSlots\":%u,\"rpRing\":%u}",
+      resetReasonName(esp_reset_reason()), canOk[0], canOk[1], MON_MAX_FILTERS, TXP_SLOTS, RP_RING);
   lbSend();
 }
 
@@ -2407,6 +2407,7 @@ static void sendSniff() {
 //   mon on | off | clear       -> ok
 //   mon                        -> {"t":"mon","f":[[t_0.1ms,where,id,ext,"hex"],...],"more":0|1}
 //   ev                         -> {"t":"ev","e":[[t,lastT,bus,kind,a,count],...]}   event log since power-up
+//   restarts [clear]           -> {"t":"restarts",...} / ok   why the board last started, kept in flash (RestartLog.h)
 //   get saved                  -> {"t":"cfg","which":"saved",...} or {...,"none":1}   settings in flash
 //   rp start | go | end | off  -> ok {on,run,end,free,sent,late,gaps,at}   replay control
 //   rpa <t>,<mode>,<id>,<ext>,<hex> ...  -> ok {...,"n":added}   queue replay frames (hex numbers;
@@ -2759,6 +2760,8 @@ static void cmdRpa(char *p) {
 
 static void cmdCanConf(char *p);   // CanConf.h
 
+#include "RestartLog.h"
+
 static void handleCommand(char *line) {
   char *p = skipSpaces(line);
   if (!*p) return;
@@ -2782,6 +2785,7 @@ static void handleCommand(char *line) {
     } else sendConfig(cfg, true);
   }
   else if (!strcmp(cmd, "ev")) sendEvents();
+  else if (!strcmp(cmd, "restarts")) cmdRestarts(p);
   else if (!strcmp(cmd, "rpa")) cmdRpa(p);
   else if (!strcmp(cmd, "rp")) {
     p = skipSpaces(p);
@@ -2916,7 +2920,7 @@ static void handleCommand(char *line) {
     uint32_t t0 = millis();
     while (outHead != outTail && millis() - t0 < 200) { outPump(); delay(1); }
     delay(50);
-    esp_restart();
+    rlRestart(RLW_COMMAND);
   }
   else replyErr(cmd, "unknown command");
 }
@@ -3181,7 +3185,7 @@ static void checkFactoryReset(uint32_t now) {
         while (millis() - t0 < 150) { watchdogFeed(); delay(5); }
       }
       eraseSaved();
-      esp_restart();
+      rlRestart(RLW_BUTTON);
     }
   } else {
     pressed = false;
@@ -3229,6 +3233,7 @@ void setup() {
   loadDefaults(staging);
   defaultsCrc = cfgCrc(staging);
   cfgPartInit();
+  rlInit();
   boardNameInit();
   ccLoad();
   bool existed;
@@ -3361,6 +3366,7 @@ static void canLoopOnce() {
   if (tick) {
     checkBusHealth(now);               stepDone(6);
     updateLed(now);                    stepDone(7);
+    rlService(now);
   }
 
   // Count the whole pass (routing + TX + health) only when it did real

@@ -470,6 +470,7 @@ const cmd = {
   get:   () => locked(() => request('get', (o) => o.t === 'cfg' && o.which !== 'saved')),
   getSaved: () => locked(() => request('get saved', (o) => o.t === 'cfg' && o.which === 'saved', 4000)),
   ev:    () => locked(() => request('ev', (o) => o.t === 'ev')),
+  restarts: () => locked(() => request('restarts', (o) => o.t === 'restarts')),
   stat:  () => locked(() => request('stat', (o) => o.t === 'stat')),
   sniff: () => locked(() => {
     const got = [];
@@ -517,7 +518,7 @@ async function openPort(port, quiet, keepEdits) {
     const h = await cmd.hello();
     if (h.proto !== 1) toast('This board speaks protocol ' + h.proto + '; this page expects 1. Some things may not work.', true);
     state.hello = h;
-    state.loadHist = []; state.events = null; state.evN = -1; state.stat = null;
+    state.loadHist = []; state.events = null; state.evN = -1; state.restarts = null; state.stat = null;
     if (keepEdits && state.edit && state.editDirty) state.board = await cmd.get();
     else await reloadFromBoard();
     state.connected = true;
@@ -810,7 +811,7 @@ const state = {
   sendForm: { bus: 0, id: 0x123, ext: 0, len: 8, data: [0, 0, 0, 0, 0, 0, 0, 0], period: 100 },
   txpSlots: [null, null, null, null],
   // status history (firmware 2.6+)
-  loadHist: [], events: null, evN: -1,
+  loadHist: [], events: null, evN: -1, restarts: null,
   // "What changed?" in the sniffer
   chg: { phase: 'idle', buses: 3, baseSecs: 10, t0: 0, base: new Map(), cur: null, tries: [], timer: null },
   // record & replay
@@ -1011,6 +1012,7 @@ async function poll() {
     }
     state.stat = s;
     await evUpdate(s);
+    await restartsUpdate();
     if (state.sniffOn && (state.tab === 'sniffer' || state.chg.phase === 'base' || state.chg.phase === 'act')) await sniffNow();
     if (state.tab === 'status' || state.tab === 'sniffer') renderTab(true);
     updateHeader();
@@ -1326,6 +1328,7 @@ function statusView() {
       hwfLine(s.hwf)),
     loadPanel(),
     eventsPanel(),
+    restartsPanel(),
     h('div', { class: 'panel' },
       h('h2', {}, 'Generated frames'),
       h('p', { class: 'hint' }, '“No source” counts periods skipped because the frame the value comes from is missing. “ECU copy” is the ECU’s own version, if it still sends one: while a frame is On, that copy is dropped and compared with the isolator’s.'),
@@ -3978,7 +3981,7 @@ function tsChart(o) {
 const LOAD_KEEP = 900;                // points kept (15 min at one a second)
 function loadUpdate(s, prev) {
   if (!has('load') || !prev) return;
-  if (s.up < prev.up) { state.loadHist = []; return; }          // board restarted
+  if (s.up < prev.up) { state.loadHist = []; state.restarts = null; return; }          // board restarted
   const dt = (s.up - prev.up) / 1000;
   if (dt <= 0) return;
   const baud = state.board?.hw?.baud || [500000, 500000];
@@ -4050,6 +4053,46 @@ function eventsPanel() {
     h('div', { class: 'sniff-wrap', style: 'max-height:360px' },
       h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, 'Time'), h('th', {}, 'Bus'), h('th', {}, 'Event'), h('th', {}, 'Details'))),
         h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colspan: 4, class: 'muted' }, E ? 'Nothing yet.' : 'Loading…'))))));
+}
+
+// Why the isolator last started (firmware 2.16+, kept in its flash). Read once per connection, over USB or the app.
+async function restartsUpdate() {
+  if (!has('restarts') || bleMode() || state.restarts) return;
+  try { state.restarts = { ...await cmd.restarts(), at: Date.now() }; } catch { state.restarts = { failed: true, e: [] }; }
+}
+
+const RESTART_WHY = {
+  1: ['', 'Restart command', 'Sent from this page or a console.'],
+  2: ['', 'Firmware change', 'It restarted into an update, or into the other slot.'],
+  3: ['warn', 'Went back to the previous firmware', 'The new firmware wasn’t confirmed in time.'],
+  4: ['', 'BOOT button', 'Held 3 s: the saved settings were erased.'],
+};
+function restartInfo(r) {
+  const [reason, kept, why, up, stA, stB, fw] = r;
+  const known = kept && RESTART_WHY[why];
+  const what = known ? known[1] : reason[0].toUpperCase() + reason.slice(1);
+  const sev = known ? known[0] : /^(crash|watchdog)/.test(reason) ? 'bad' : /^brownout/.test(reason) ? 'warn' : '';
+  if (!kept) return { sev, what, detail: 'How long it had run isn’t known: its notes are lost when the power goes off, or the firmware before it didn’t keep any.' };
+  const trouble = [stA, stB].map((s, i) => s ? `Bus ${i ? 'B' : 'A'} was ${['', 'at error warning', 'error passive', 'bus-off'][s] || 'not running'}` : '').filter(Boolean);
+  return { sev, what, detail: `${known ? known[2] + ' ' : ''}Had run ${fmtUp(up * 1000)} on firmware ${fw}.${trouble.length ? ' ' + trouble.join(', ') + '.' : ''}` };
+}
+
+function restartsPanel() {
+  if (!has('restarts') || bleMode()) return null;
+  const R = state.restarts;
+  const rows = (R?.e || []).map((r, i) => {
+    const x = restartInfo(r);
+    return h('tr', {},
+      h('td', { class: 'num' }, i ? `${i} before` : fmtClock(R.at - R.up)),
+      h('td', {}, h('span', { class: 'badge ' + x.sev }, x.what)),
+      h('td', { class: 'muted', style: 'font-size:13px' }, x.detail));
+  });
+  return h('div', { class: 'panel' },
+    h('h2', {}, 'Restart log'),
+    h('p', { class: 'hint' }, 'Why the isolator started, the last 12 times, newest first. Kept in its flash, so it survives losing power.'),
+    h('div', { class: 'sniff-wrap', style: 'max-height:360px' },
+      h('table', {}, h('thead', {}, h('tr', {}, h('th', { class: 'num' }, 'Start'), h('th', {}, 'Why'), h('th', {}, 'Before it'))),
+        h('tbody', {}, rows.length ? rows : h('tr', {}, h('td', { colspan: 3, class: 'muted' }, !R ? 'Loading…' : R.failed ? 'Couldn’t read it: reconnect to try again.' : 'Empty.'))))));
 }
 
 // ===========================================================================
