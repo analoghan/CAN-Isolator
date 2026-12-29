@@ -241,6 +241,7 @@ Measured on the bench with firmware 2.8.0 on an earlier ESP32-C6 board (not yet 
 cd CanIsolatorC6
 pio run            # build; the image is copied to ../Firmware/CanIsolatorC6-<version>.bin
 pio run -t upload  # flash over USB
+../tests/run.sh    # test of the restart log, on the computer
 ```
 
 ### Updating the user guide
